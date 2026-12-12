@@ -1,5 +1,6 @@
 {
-  "schemaVersion": 1, "id": "genesis", "version": "0.1.0",
+  "schemaVersion": 1, "id": "genesis", "version": "0.2.0",
+  "mixins": ["genesis.mixins.json"],
   "environment": "client", "entrypoints": {"client": ["genesis.Genesis"]},
   "depends": {"fabricloader": ">=0.16.10", "minecraft": "1.21.1", "java": ">=21"}
 }

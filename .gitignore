@@ -1,4 +1,5 @@
 .venv/
+genesis.token
 .tools/
 .gradle/
 build/

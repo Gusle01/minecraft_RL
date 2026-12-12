@@ -1,5 +1,6 @@
 {
   "port": 47321, "timeout": 4, "attempts": 3, "hz": 5,
+  "lab_port": 47322, "action_ticks": 4, "turn_degrees": 12,
   "vision": {"width": 96, "height": 96},
   "reward": {"second": 0.01, "damage": -0.5, "death": -10.0}
 }

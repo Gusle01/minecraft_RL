@@ -1,6 +1,34 @@
 # Project Genesis
 
-Minecraft Java Edition 싱글플레이에서 화면과 이전 행동 이력으로 생존을 학습하는 로컬 연구 프로젝트다. 현재 구현은 **GPU 검사와 읽기 전용 게임 통신**까지다. 조작, 화면 캡처, 보상 계산 및 학습은 아직 실행하지 않는다.
+Minecraft Java Edition 싱글플레이에서 화면과 이전 행동 이력으로 생존을 학습하는 로컬 연구 프로젝트다. 0.2.0은 RGB 관측, 게임 입력, 자동 부활과 무작위 행동 검사를 지원한다. 신경망 학습은 아직 시작하지 않는다.
+
+## 실험 월드에서 조작하기
+
+설치 후 프로젝트 루트의 PowerShell에서 다음 명령을 실행한다. 이미 실험 월드가 실행 중이면 두 번째 터미널만 사용한다.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 runLab
+```
+
+매 실행마다 minecraft-mod/run/lab/saves 아래에 별도 서바이벌 월드를 생성한다. 자동 일시정지를 끄므로 창을 전환해도 시간이 흐른다. 화면에 HUD가 보인 뒤 같은 프로젝트 루트의 두 번째 터미널에서 실행한다.
+
+```powershell
+.\.venv\Scripts\python.exe play.py --count 5
+.\.venv\Scripts\python.exe play.py --random --count 100 --seed 42
+```
+
+첫 명령은 이동과 클릭 없이 관측한다. 두 번째는 이동, 점프, 시점과 블록 파괴 및 사용을 무작위로 조합하므로 월드가 바뀔 수 있다. 실제 입력 화면은 logs/latest.png에서 확인한다. Ctrl+C로 중지한다. 입력은 최대 8클라이언트 틱까지만 유지된다. 게임 메뉴를 열면 다음 행동이 거부된다. 사망을 관측하면 일반 월드에서 부활을 요청하고 이 실행은 끝난다. 메뉴나 로딩 중에는 월드로 돌아온 뒤 다시 실행한다.
+
+일반 runClient에서 조작하려면 play.py에 --client를 추가한다. 일반 월드의 자동 일시정지 설정은 변경하지 않는다. 동일한 포트에 다른 진단 프로그램을 함께 연결하지 않는다.
+
+### 자동 부활 통합 검사
+
+첫 터미널에서 아래 명령을 실행하고 두 번째에서 Python 검사를 실행한다. 전용 포트 47323의 새 테스트 월드에서만 세 번째 프레임 뒤 사망을 발생시킨다. 열 번째 응답 뒤 클라이언트가 종료된다. 저장된 테스트 월드는 자동 삭제하지 않는다.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 runRespawnTest
+.\.venv\Scripts\python.exe -m tests.live_respawn
+```
 
 ## Windows PowerShell
 
@@ -14,7 +42,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 offl
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 build
 ```
 
-진단에서 GPU 역전파 성공, 회귀 검사에서 OK, 빌드에서 BUILD SUCCESSFUL을 확인한다. 결과물은 minecraft-mod/build/libs/genesis-0.1.0.jar다.
+진단에서 GPU 역전파 성공, 회귀 검사에서 OK, 빌드에서 BUILD SUCCESSFUL을 확인한다. 결과물은 minecraft-mod/build/libs/genesis-0.2.0.jar다.
 
 ## 실제 게임 검사
 

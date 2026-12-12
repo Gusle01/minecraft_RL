@@ -1,7 +1,26 @@
 plugins {
     id 'fabric-loom' version '1.9.2'
 }
-version = '0.1.0'
+version = '0.2.0'
+loom {
+    runs {
+        respawnTest {
+            client()
+            runDir 'run/respawn-test'
+            vmArg '-Dgenesis.port=47323'
+            vmArg '-Dgenesis.lab=true'
+            vmArg '-Dgenesis.respawnTest=true'
+            vmArg '-Xmx2G'
+        }
+        lab {
+            client()
+            runDir 'run/lab'
+            vmArg '-Dgenesis.port=47322'
+            vmArg '-Dgenesis.lab=true'
+            vmArg '-Xmx3G'
+        }
+    }
+}
 group = 'genesis'
 java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
 dependencies {

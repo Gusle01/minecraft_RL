@@ -4,15 +4,30 @@ import java.io.*;
 import java.net.*;
 import java.util.concurrent.*;
 import java.util.function.Supplier;
+import java.security.MessageDigest;
 
 public final class Bridge {
     public record Snapshot(long tick, float health, int hunger, boolean dead,
                            double x, double y, double z) {}
     private static final int MAGIC = 0x47454e31;
     private final Supplier<CompletableFuture<Snapshot>> source;
+    public record Action(int buttons, int yaw, int pitch, int ticks) {}
+    public record Frame(Snapshot state, byte[] rgb) {}
+    public interface Controller {
+        CompletableFuture<Frame> submit(Action action);
+        void release();
+    }
+    private final Controller controller;
+    private final byte[] token;
 
     public Bridge(Supplier<CompletableFuture<Snapshot>> source) {
+        this(source, null, null);
+    }
+
+    public Bridge(Supplier<CompletableFuture<Snapshot>> source, Controller controller, byte[] token) {
         this.source = source;
+        this.controller = controller;
+        this.token = token;
     }
 
     public void serve(ServerSocket listener) throws IOException {
@@ -23,16 +38,31 @@ public final class Bridge {
                 var in = new DataInputStream(socket.getInputStream());
                 var out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
                 long previous = -1;
-                while (in.readInt() == MAGIC && in.readUnsignedByte() == 1
-                        && in.readUnsignedByte() == 1 && in.readUnsignedShort() == 0) {
+                while (in.readInt() == MAGIC && in.readUnsignedByte() == 1) {
+                    int kind = in.readUnsignedByte();
+                    int size = in.readUnsignedShort();
                     long step = in.readLong();
                     if (step <= previous) break;
                     previous = step;
-                    Snapshot state = source.get().get(2, TimeUnit.SECONDS);
+                    Snapshot state;
+                    byte[] rgb = null;
+                    if (kind == 1 && size == 0) {
+                        state = source.get().get(2, TimeUnit.SECONDS);
+                    } else if (kind == 4 && size == 36 && controller != null) {
+                        if (!MessageDigest.isEqual(token, in.readNBytes(32))) break;
+                        var action = new Action(in.readUnsignedByte(), in.readByte(),
+                                in.readByte(), in.readUnsignedByte());
+                        if (action.buttons() > 127 || Math.abs(action.yaw()) > 30
+                                || Math.abs(action.pitch()) > 30 || action.ticks() < 1
+                                || action.ticks() > 8) break;
+                        Frame frame = controller.submit(action).get(3, TimeUnit.SECONDS);
+                        state = frame == null ? null : frame.state();
+                        if (frame != null) rgb = frame.rgb();
+                    } else break;
                     out.writeInt(MAGIC);
                     out.writeByte(1);
-                    out.writeByte(state == null ? 3 : 2);
-                    out.writeShort(state == null ? 0 : 41);
+                    out.writeByte(state == null ? 3 : rgb == null ? 2 : 5);
+                    out.writeShort(state == null ? 0 : 41 + (rgb == null ? 0 : rgb.length));
                     out.writeLong(step);
                     if (state != null) {
                         out.writeLong(state.tick());
@@ -42,6 +72,7 @@ public final class Bridge {
                         out.writeDouble(state.x());
                         out.writeDouble(state.y());
                         out.writeDouble(state.z());
+                        if (rgb != null) out.write(rgb);
                     }
                     out.flush();
                 }
@@ -52,6 +83,8 @@ public final class Bridge {
                 return;
             } catch (ExecutionException | TimeoutException | IOException e) {
                 System.err.println("Genesis 통신 오류 " + e);
+            } finally {
+                if (controller != null) controller.release();
             }
         }
     }

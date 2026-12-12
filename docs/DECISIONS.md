@@ -1,5 +1,11 @@
 # 초기 결정과 타당성
 
+## 0.2.0 입력 및 관측
+
+OS 입력을 보내지 않고 게임 내부 키와 시점만 조작한다. 개발용 실험은 전용 폴더와 포트에서 시작하고 별도 부활 검사는 새 테스트 월드에서만 실행한다. 블록 파괴는 바닐라의 지속 입력 경로를 이용한다. 플레이어가 움직일 수 없는 메뉴는 중지 조건으로 취급한다. 동기식 프레임버퍼 읽기를 먼저 적용했으며 장시간 처리량 측정 후 GPU 축소를 검토한다.
+
+## 환경 및 학습 계획
+
 - 기존 Java 8, JDK 14와 분리해 Temurin 21, Gradle 8.12, Loom 1.9.2, Loader 0.16.10, Yarn 1.21.1+build.3을 사용한다. [Fabric 1.21 계열 안내](https://fabricmc.net/2024/05/31/121.html)를 참고했다. 현재는 클라이언트 초기화만 필요해 Fabric API 의존성을 생략했다.
 - 기본 Python 별칭과 py 탐색이 실패해 설치된 64비트 Python 3.10.5를 직접 사용했다. [PyTorch 공식 배포 조합](https://pytorch.org/get-started/previous-versions/) 중 2.6.0 cu124를 검증했다. 재구축 시 3.11도 후보지만 별도 검증한다. 표준 라이브러리 JSON으로 통신 설정을 읽는다.
 - 후속 후보는 [Stable-Baselines3 2.6](https://pypi.org/project/stable-baselines3/2.6.0/), [sb3-contrib 2.6](https://pypi.org/project/sb3-contrib/2.6.0/), Gymnasium 1.1.1이다. 설치 및 학습은 아직 검증하지 않았다. 이전 행동을 함께 쓰려면 별도 특징 추출기로 RGB와 행동을 인코딩한 뒤 LSTM에 전달한다.

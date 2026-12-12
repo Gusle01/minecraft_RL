@@ -7,11 +7,28 @@ from pathlib import Path
 from unittest.mock import patch
 
 from genesis.environment.connection import monitor
+from genesis.environment.actions import Action
+from genesis.environment.minecraft import exchange
 from genesis.environment.observation import Observation
 from genesis.environment.protocol import HEADER, MAGIC, RewardSignals, query
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_limits(self):
+        for action in (Action(128), Action(yaw=-31), Action(pitch=31), Action(ticks=0), Action(ticks=9)):
+            with self.assertRaises(ValueError):
+                action.encode(bytes(32))
+        with self.assertRaises(ValueError):
+            Action().encode(b"")
+
+    def test_truncated_frame(self):
+        client, peer = socket.socketpair()
+        with client, peer:
+            peer.sendall(HEADER.pack(MAGIC, 1, 5, 27689, 0) + bytes(45))
+            peer.shutdown(socket.SHUT_WR)
+            with self.assertRaises(ConnectionError):
+                exchange(client, 0, bytes(32), Action())
+
     def test_boundary(self):
         self.assertEqual([f.name for f in fields(Observation)], ["rgb", "previous_action"])
         self.assertEqual([f.name for f in fields(RewardSignals)], ["health", "hunger", "dead"])
@@ -42,7 +59,18 @@ class ProtocolTests(unittest.TestCase):
         try:
             address = ("127.0.0.1", int(process.stdout.readline()))
             with socket.create_connection(address, 3) as sock:
-                self.assertIsNone(query(sock, 0))
+                with self.assertRaises(ConnectionError):
+                    exchange(sock, 0, b"x" * 32, Action())
+            with socket.create_connection(address, 3) as sock:
+                action = Action(49, -10, 12, 4)
+                observation, stats = exchange(sock, 0, bytes(32), action)
+                self.assertEqual(observation.rgb[:4], bytes([49, 246, 12, 4]))
+                self.assertEqual(observation.previous_action, action.values())
+                self.assertEqual(stats.tick, 712)
+                self.assertIsNone(query(sock, 1))
+                self.assertEqual(query(sock, 2), stats)
+            with socket.create_connection(address, 3) as sock:
+                self.assertEqual(query(sock, 0), stats)
                 state = query(sock, 1)
                 self.assertEqual(state.position, (-12, 64, 90))
                 self.assertEqual(state.reward, RewardSignals(17.5, 8, False))

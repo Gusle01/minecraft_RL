@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "genesis.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["ClientHooks"],
+  "injectors": {"defaultRequire": 1}
+}

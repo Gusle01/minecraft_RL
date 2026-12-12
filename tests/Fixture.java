@@ -8,8 +8,20 @@ class Fixture {
         try (var listener = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
             System.out.println(listener.getLocalPort());
             var count = new AtomicInteger();
+            var state = new Bridge.Snapshot(712, 17.5f, 8, false, -12, 64, 90);
+            var controller = new Bridge.Controller() {
+                public CompletableFuture<Bridge.Frame> submit(Bridge.Action action) {
+                    byte[] rgb = new byte[27648];
+                    rgb[0] = (byte) action.buttons();
+                    rgb[1] = (byte) action.yaw();
+                    rgb[2] = (byte) action.pitch();
+                    rgb[3] = (byte) action.ticks();
+                    return CompletableFuture.completedFuture(new Bridge.Frame(state, rgb));
+                }
+                public void release() {}
+            };
             new Bridge(() -> CompletableFuture.completedFuture(count.getAndIncrement() == 0
-                ? null : new Bridge.Snapshot(712, 17.5f, 8, false, -12, 64, 90))).serve(listener);
+                ? null : state), controller, new byte[32]).serve(listener);
         }
     }
 }
