@@ -4,7 +4,8 @@ import zlib
 import numpy as np
 
 FIRST_RECIPE = 39
-OPTIONS = FIRST_RECIPE + 1024
+TRANSFER = FIRST_RECIPE + 1024
+OPTIONS = TRANSFER + 1
 WIDTH = 52
 TOOLS = ("pickaxe", "axe", "shovel", "hoe", "shears", "other")
 
@@ -30,17 +31,20 @@ class Knowledge:
 
     def build(self, data, gui=False, previous=0):
         recipes = data.get("catalog", [])
-        if len(recipes) > OPTIONS - FIRST_RECIPE:
+        if len(recipes) > TRANSFER - FIRST_RECIPE:
             raise ValueError("현재 제작법 상한 1024개 초과")
         if self.catalog is not recipes:
             self.catalog = recipes
             self.template.fill(0)
+            self.ingredients = {}
             for i, recipe in enumerate(recipes):
                 row = self.template[FIRST_RECIPE+i]
                 row[1] = 1
                 describe(row, recipe["out"])
                 row[20:23] = (recipe["width"]/3, recipe["table"], 1)
                 for j, choices in enumerate(recipe["ingredients"][:9]):
+                    for name in set(choices):
+                        self.ingredients.setdefault(name,[]).append((FIRST_RECIPE+i,42+j))
                     if choices:
                         row[24+2*j:26+2*j] = identity("|".join(choices))[:2]
         rows = self.template.copy()
@@ -80,10 +84,9 @@ class Knowledge:
         for item in inventory.values():
             name = item["id"]
             quantities[name] = quantities.get(name,0) + item["count"]
-        if quantities:
-            for i, recipe in enumerate(recipes):
-                for j, choices in enumerate(recipe["ingredients"][:9]):
-                    rows[FIRST_RECIPE+i, 42+j] = min(1.,sum(quantities.get(k,0) for k in choices)/9)
+        for name,count in quantities.items():
+            for i,j in self.ingredients.get(name,()):
+                rows[i,j] += count/9
         np.clip(rows, -1, 1, out=rows)
         self.summary = {"catalog":len(recipes), "ready":len(ready), "grid":data.get("grid",0),
                         "hand":hand, "target":target, "inventory":inventory,
@@ -93,6 +96,8 @@ class Knowledge:
 
 
 def label(op, data):
+    if op == TRANSFER:
+        return data["scene"]["transfer"]
     if op < 3:
         return ("일반 조작", "설치", "사용")[op]
     if op < FIRST_RECIPE:

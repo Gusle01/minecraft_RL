@@ -102,7 +102,10 @@ public final class Driver implements Bridge.Controller {
     }
 
     private boolean available() {
-        if (client.currentScreen instanceof CraftingScreen table && inventory != table) {
+        if (client.currentScreen instanceof HandledScreen<?> table && inventory != table
+                && (table instanceof CraftingScreen
+                    || table.getScreenHandler() instanceof net.minecraft.screen.AbstractFurnaceScreenHandler
+                    || table.getScreenHandler() instanceof net.minecraft.screen.GenericContainerScreenHandler)) {
             inventory = table;
             cursorX = table.width / 2;
             cursorY = table.height / 2;

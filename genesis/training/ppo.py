@@ -47,6 +47,7 @@ class Agent:
         self.initial = None
         self.batch = []
         self.control_steps = 0
+        self.replay = []
 
     @property
     def practicing(self):
@@ -85,10 +86,11 @@ class Agent:
         base = commands.sample(heads) if op.item() == 0 else torch.zeros_like(previous)
         action = torch.cat([base, op[:,None]], 1)
         logp = choices.log_prob(op) + (op == 0) * likelihood(heads, base)
-        self.option_probs = [float(choices.probs[0,i:j].sum()) for i,j in
-                             ((0,1),(1,2),(2,3),(3,39),(39,None))]
+        self.option_probs = torch.stack([choices.probs[0,i:j].sum() for i,j in
+                             ((0,1),(1,2),(2,3),(3,39),(39,None))]).tolist()
         self.current = (x, previous, body, knowledge, mask, action, logp, value)
-        return action[0].cpu().numpy(), [h.probs[0].tolist() for h in heads]
+        probabilities = torch.cat([h.probs for h in heads],1).cpu().split(commands.DIMS,1)
+        return action[0].cpu().numpy(), [p[0].tolist() for p in probabilities]
 
     @torch.no_grad()
     def record(self, obs, reward, done, train, outcomes=(False,)*9, allow_novelty=True):
@@ -101,6 +103,29 @@ class Agent:
         if done:
             self.hidden = None
         return bonus
+
+    def remember(self, outcome):
+        if not outcome:
+            return
+        image, previous, body, knowledge, mask, action = self.current[:6]
+        # 오래된 표본은 PPO 비율이나 가치 추정에 사용하지 않는다.
+        tensors = ((image*255).round().byte(), previous, body, knowledge.half(), mask, action)
+        self.replay.append((outcome, *(x.detach().cpu() for x in tensors)))
+        self.replay = self.replay[-64:]
+
+    def replay_loss(self):
+        import random
+        batch = random.sample(self.replay,min(4,len(self.replay)))
+        sign = torch.tensor([r[0] for r in batch],device=self.device)
+        image,previous,body,knowledge,mask,action = (
+            torch.cat(t).to(self.device) for t in list(zip(*batch))[1:])
+        heads,_,_,choices = self.policy(image.float()/255,previous,body,knowledge.float(),
+            starts=range(1,len(batch)),with_items=True)
+        heads = commands.restrict(heads,mask)
+        op = action[:,9]
+        logp = choices.log_prob(op)+(op==0)*likelihood(heads,action[:,:9])/9
+        # 실패한 행동을 무한히 억제하지 않도록 확률에만 비용을 준다.
+        return torch.where(sign>0,-logp,logp.exp()).mean()
 
     def update(self, obs):
         cfg, data = self.cfg, self.batch
@@ -133,6 +158,8 @@ class Agent:
             loss = forward + inverse + rules
             if not self.practicing:
                 loss = policy + 0.5 * value - cfg["entropy"] * entropy + cfg["dynamics_weight"] * loss
+            if self.replay and not self.practicing:
+                loss = loss + .015*self.replay_loss()
             self.optimizer.zero_grad(set_to_none=True)
             loss.backward()
             clip_grad_norm_(self.policy.parameters(), 0.5, error_if_nonfinite=True)
@@ -144,12 +171,13 @@ class Agent:
         self.predictor.step()
         self.control_steps += len(data)
         self.batch.clear()
-        return dict(policy=policy.item(), value=value.item(), entropy=entropy.item(), rnd=rnd.item(), rules=rules.item(),
+        return dict(replay_size=len(self.replay), policy=policy.item(), value=value.item(), entropy=entropy.item(), rnd=rnd.item(), rules=rules.item(),
                     forward=forward.item(), inverse=inverse.item(), control_steps=self.control_steps)
 
     def state(self):
         result = {k: getattr(self, k).state_dict() for k in ("policy", "optimizer", "rnd", "predictor")}
         result["control_steps"] = self.control_steps
+        result["replay"] = self.replay
         return result
 
     def restore(self, state, legacy=False, from_c=False, from_d=False):
@@ -173,6 +201,7 @@ class Agent:
             optimizer = dict(state["optimizer"], param_groups=[dict(group, params=ids)])
             state = dict(state, policy=merged, optimizer=optimizer, control_steps=state.get("control_steps", 0))
         self.control_steps = state["control_steps"]
+        self.replay = state.get("replay",[])[-64:]
         for key in ("policy", "optimizer", "rnd", "predictor"):
             getattr(self, key).load_state_dict(state[key])
         self.optimizer.param_groups[0]["lr"] = self.cfg["learning_rate"]

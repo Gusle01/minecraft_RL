@@ -30,6 +30,52 @@ final class Knowledge {
     private final List<Integer> available = new ArrayList<>();
     private final List<Integer> ready = new ArrayList<>();
     private int lastHash;
+    private Vec3d previous;
+    private String offered = "";
+    private int transfer = -1;
+
+    private String offer(String purpose, int slot) {
+        transfer = slot;
+        return purpose + " " + id(client.player.currentScreenHandler.getSlot(slot).getStack());
+    }
+
+    private String transaction() {
+        var p = client.player;
+        var h = p.currentScreenHandler;
+        if (!h.getCursorStack().isEmpty()) return "";
+        if (h instanceof AbstractFurnaceScreenHandler) {
+            if (h.getSlot(2).hasStack() && room(h.getSlot(2).getStack())) return offer("collect",2);
+            for (var slot : h.slots)
+                if (slot.inventory == p.getInventory() && slot.getStack().isOf(Items.RAW_IRON)
+                        && !h.getSlot(0).hasStack() && h.getSlot(0).canInsert(slot.getStack()))
+                    return offer("smelt",slot.id);
+            if (h.getSlot(0).hasStack() && !h.getSlot(1).hasStack())
+                for (var slot : h.slots)
+                    if (slot.inventory == p.getInventory() && (slot.getStack().isOf(Items.COAL)
+                            || slot.getStack().isOf(Items.CHARCOAL) || slot.getStack().isIn(ItemTags.PLANKS))
+                            && h.getSlot(1).canInsert(slot.getStack())) return offer("fuel",slot.id);
+        } else if (h instanceof GenericContainerScreenHandler chest) {
+            int n = chest.getRows()*9;
+            for (int i=0;i<n;i++) {
+                var s = h.getSlot(i).getStack();
+                if ((s.isOf(Items.IRON_INGOT) || s.isOf(Items.COAL) || s.contains(DataComponentTypes.FOOD))
+                        && room(s) && !p.getInventory().contains(s)) return offer("retrieve",i);
+            }
+            if (p.getInventory().getEmptySlot() == -1)
+                for (int i=n;i<h.slots.size();i++) {
+                    var s = h.getSlot(i).getStack();
+                    if (s.isOf(Items.DIRT) || s.isOf(Items.GRAVEL)) return offer("store",i);
+                }
+        } else if (h instanceof PlayerScreenHandler) {
+            for (int i=9;i<=44;i++) {
+                var s=h.getSlot(i).getStack();
+                if (s.getItem() instanceof ArmorItem)
+                    for (int j=5;j<=8;j++)
+                        if (!h.getSlot(j).hasStack() && h.getSlot(j).canInsert(s)) return offer("wear",i);
+            }
+        }
+        return "";
+    }
     private long nextRefresh;
     private int pending = -1;
     private ScreenHandler handler;
@@ -115,6 +161,15 @@ final class Knowledge {
         pending = -1;
         result = "";
         if (op <= 2) return;
+        if (op == 1063) {
+            result = "rejected";
+            if (!offered.isEmpty() && offered.equals(transaction()) && client.interactionManager != null) {
+                var menu = client.player.currentScreenHandler;
+                client.interactionManager.clickSlot(menu.syncId,transfer,0,SlotActionType.QUICK_MOVE,client.player);
+                result = "transfer_requested";
+            }
+            return;
+        }
         var p = client.player;
         var h = grid();
         result = "rejected";
@@ -192,6 +247,37 @@ final class Knowledge {
         }
         var view = new LinkedHashMap<String,Object>();
         view.put("mobs",mobs);
+        var delta = previous == null ? Vec3d.ZERO : p.getPos().subtract(previous);
+        previous = p.getPos();
+        view.put("motion",List.of(delta.x,delta.y,delta.z));
+        view.put("heading",p.getYaw());
+        view.put("mining",client.interactionManager != null && client.interactionManager.isBreakingBlock()
+                ? ((genesis.mixin.MiningAccess)client.interactionManager).genesisProgress() : 0);
+        var drops = new ArrayList<Object>();
+        for (var e : w.getEntitiesByClass(net.minecraft.entity.ItemEntity.class,p.getBoundingBox().expand(8),
+                e -> e.isAlive() && p.canSee(e))) {
+            var diff = e.getPos().subtract(p.getPos());
+            double turn = net.minecraft.util.math.MathHelper.wrapDegrees(
+                    Math.toDegrees(Math.atan2(-diff.x,diff.z))-p.getYaw());
+            if (Math.abs(turn)<65 && drops.size()<12)
+                drops.add(Map.of("id",id(e.getStack()),"turn",turn,"distance",diff.length()));
+        }
+        view.put("drops",drops);
+        if (client.crosshairTarget instanceof BlockHitResult aim && aim.getType()==HitResult.Type.BLOCK) {
+            var b = w.getBlockState(aim.getBlockPos());
+            var diff = aim.getBlockPos().toCenterPos().subtract(p.getPos());
+            view.put("relative",List.of(diff.x,diff.y,diff.z));
+            view.put("ripe",b.getBlock() instanceof net.minecraft.block.CropBlock crop && crop.isMature(b));
+        }
+        var menu = p.currentScreenHandler;
+        if (menu instanceof AbstractFurnaceScreenHandler furnace) {
+            view.put("menu","furnace");
+            view.put("cooking",furnace.getCookProgress());
+            view.put("burningFuel",furnace.isBurning());
+        }
+        if (menu instanceof GenericContainerScreenHandler) view.put("menu","chest");
+        offered = transaction();
+        view.put("transfer",offered);
         view.put("sights",sights);
         view.put("pitch",p.getPitch());
         view.put("ahead",block(ahead));

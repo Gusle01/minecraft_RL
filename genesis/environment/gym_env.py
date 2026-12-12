@@ -3,6 +3,7 @@ import numpy as np
 from gymnasium import spaces
 from .actions import Action
 from .guide import Guide
+from .journey import Journey
 from .minecraft import Minecraft
 from .knowledge import Knowledge, OPTIONS, WIDTH
 
@@ -47,6 +48,8 @@ class SurvivalEnv(gym.Env):
         self.game = transport or Minecraft(config, root)
         self.book = Knowledge()
         self.guided = False
+        self.advanced = False
+        self.journey = Journey()
         self.action_space = spaces.MultiDiscrete((*DIMS, OPTIONS))
         self.observation_space = spaces.Dict({
             "body": spaces.Box(0., 1., (6,), np.float32),
@@ -59,6 +62,8 @@ class SurvivalEnv(gym.Env):
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
         self.guide = Guide()
+        if self.state is not None and self.state.reward.dead:
+            self.journey.new_life()
         if not self.connected:
             self.game.__enter__()
             self.connected = True
@@ -75,6 +80,12 @@ class SurvivalEnv(gym.Env):
         if self.guided:
             self.guide.plan(rows, getattr(self.game,"knowledge",{}), body, self.state.night,
                             self.state.gui, action)
+        data = getattr(self.game,"knowledge",{})
+        if self.advanced and "motion" in data.get("scene",{}):
+            self.journey.update(data,body,self.state.night,self.state.events,self.state.reward.dead,action)
+            if not self.state.reward.dead:
+                self.journey.advise(self.guide.summary,rows,data,body,self.state.night,self.state.gui)
+        self.surplus = rows[:,51]<0
         self.valid = rows[:,0].astype(bool)
         return rows
 
@@ -87,6 +98,7 @@ class SurvivalEnv(gym.Env):
         if op and not self.valid[op]:
             op = 0
             action = np.zeros_like(action)
+        self.journey.surplus = bool(self.surplus[op])
         request = (Action(ticks=8 if op >= 39 else 2, operation=op)
                    if op else decode(action[:9], self.config))
         frame, state, self.wide, body = self.game.step(request, preview=True)

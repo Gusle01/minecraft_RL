@@ -19,6 +19,33 @@ function Graph({data,field,title,color}){
 }
 const params={learning_rate:'학습률',curiosity:'호기심 가중치',entropy:'엔트로피 계수',rollout:'업데이트 간격',save_every:'저장 간격',keep:'보관 개수'}
 const itemName=id=>id?.replace('minecraft:','').replaceAll('_',' ')
+function Journey({m}){
+ const j=m.guide?.journey
+ if(!j)return null
+ const t=j.totals, rate=(a,b)=>b?fmt(100*(a||0)/b)+'%':'—'
+ const entries=o=>Object.entries(o).map(([k,n])=>itemName(k)+' '+n).join(' · ')||'기록 없음'
+ return <article id="journey">
+ <h3>성장 목표　{j.destination}<small>이번 생애 보유 기록　{j.done.filter(Boolean).length} / {j.plan.length}</small></h3>
+ <div className="actions">{j.plan.map((v,i)=><span style={j.done[i]?{}:{background:'#222b32',color:'#acbfc6'}} key={v}>{j.done[i]?'✓ ':''}{v}</span>)}</div>
+ <p>첫 미달성 항목　{j.done.every(Boolean)?'모두 달성':j.stage+' '+j.count+' / '+j.need}　·　채굴 {fmt(j.mining*100,0)}%　·　제련 {fmt(j.cooking*100,0)}%　{j.waiting>0?'회수 확인 중':''}</p>
+ <div className="stats">
+ <Metric label="성장 항목 달성률" value={rate(j.done.filter(Boolean).length,j.plan.length)}/>
+ <Metric label="채굴 완료 / (완료+중단)" value={rate(t.mined,(t.mined||0)+(t.interrupted||0))}/>
+ <Metric label="최근 달성 평균 · 부활 후 스텝" value={fmt(j.history.length?j.history.reduce((a,e)=>a+e[1],0)/j.history.length:null,0)}/>
+ <Metric label="채굴 완료 / 중단" value={(t.mined||0)+' / '+(t.interrupted||0)}/>
+ <Metric label="회수 확인 / 채굴" value={rate(t.pickup,t.mined)}/>
+ <Metric label="제작 확인 / 요청" value={rate(t.crafted,t.requests)}/>
+ <Metric label="성공 / 실패 경험" value={(t.success||0)+' / '+(t.failure||0)}/>
+ <Metric label="경험 저장 수" value={fmt(m.replay_size,0)}/>
+ <Metric label="게임 응답과 관측 처리" value={fmt(m.bridge_ms,0)+' ms'}/>
+ </div>
+ <p>기억한 위치　{entries(j.memory)}</p>
+ <details><summary>이번 실행의 성장 기록과 사망 당시 상황</summary>
+ <p>{j.history.map(([name,n])=>name+' '+n+'스텝').join(' · ')||'성장 기록 대기 중'}</p>
+ <p>{entries(j.deaths)}</p>
+ <small>성장은 부활 후 경과 스텝 기준입니다. 회수와 제작은 해당 시간 안에 확인한 이벤트를 집계합니다. 사망 당시 정보는 추정에 사용합니다.</small></details>
+ </article>
+}
 function Book({m}){
  const k=m.knowledge
  const [list,setList]=useState([]),[query,setQuery]=useState('')
@@ -27,8 +54,8 @@ function Book({m}){
  const recipe=r=><p key={r.id}><b>{itemName(r.out.id)} × {r.out.count}</b> · {r.table?'제작대 필요':'2×2 가능'} · {r.width?r.width+'칸 너비':'자유 배치'} {r.ready===true?' · 제작 가능':r.ready===false?' · 조건 미충족':''}<br/><small>{r.ingredients.map(a=>a.map(itemName).join('/')||'빈칸').join(' · ')}</small></p>
  const t=k.target
  return <article style={{overflowWrap:'anywhere'}}><h3>아이템과 제작 <small>{k.grid}×{k.grid} · 제작 가능 {k.ready} / {k.catalog}</small></h3>
- <div className="actions">{['일반','설치','사용','손에 들기','제작'].map((v,i)=><span key={v}>{v} {fmt(m.option_probs[i]*100)}%</span>)}</div>
- <p>선택한 행동　{m.operation} {({rejected:'거절',equipped:'선택 완료',requested:'제작 요청',collected:'결과 회수'})[k.result]}</p>
+ <div className="actions">{['일반','설치','사용','손에 들기','제작·관리'].map((v,i)=><span key={v}>{v} {fmt(m.option_probs[i]*100)}%</span>)}</div>
+ <p>선택한 행동　{m.operation} {({rejected:'거절',equipped:'선택 완료',requested:'제작 요청',collected:'결과 회수',transfer_requested:'이동 요청'})[k.result]}</p>
  <p>손에 든 아이템　{itemName(k.hand?.id)||'빈손'}　{t?.speed!=null&&`대상 경도 ${t.hardness} · 채굴 속도 ${fmt(t.speed)} · 도구 ${t.suitable?'적합':'부적합'}`}</p>
  {Object.entries(k.inventory).map(([i,a])=><p key={i}>{+i+1}번　{itemName(a.id)} × {a.count} <small>{[a.food>0&&'허기 회복 '+a.food,a.tool,a.max>0&&'내구도 '+a.remaining+'/'+a.max,a.place&&'설치 가능 · 경도 '+a.hardness,a.fuel>0&&'연료 '+a.fuel+'틱'].filter(Boolean).join(' · ')}</small></p>)}
  <details><summary>재료가 충분한 제작법 {k.recipes.length}개</summary>{k.recipes.map(recipe)}</details>
@@ -88,7 +115,7 @@ function App(){
  ['평균 생존',m.deaths?clock(m.average):'—'],['최장 생존',m.deaths?clock(m.best):'—'],['이동 거리',fmt(m.distance)+' m'],['방문 면적',fmt(m.area,0)+' m²'],
  ['반복 비율',fmt(100*m.repeat)+'%'],['정지 시간',fmt(m.idle)+' s'],['초당 스텝',fmt(m.fps)],['학습 갱신',fmt(m.updates,0)]
  ].map(([label,value])=><Metric key={label} {...{label,value}}/>)}</div>
- <div className="inputs">{m.tick!=null&&<img src={src+'input'+stamp}/>}<div>{m.baseline?'C 평가':m.guide?.goal?'F 방식':m.use_items?'E 방식':'D 방식'} · RGB 96 × 96<br/><small>화면 · 이전 행동 · 신체 감각 6개</small></div></div>
+ <div className="inputs">{m.tick!=null&&<img src={src+'input'+stamp}/>}<div>{m.baseline?'C 평가':m.advanced?'G 방식':m.guide?.goal?'F 방식':m.use_items?'E 방식':'D 방식'} · RGB 96 × 96<br/><small>화면 · 이전 행동 · 신체 감각 6개</small></div></div>
  </article>
  </section>
  {m.guide?.goal&&<article id="guide"><h3>단기 목표　{m.guide.goal}<small>{m.guide.age}스텝 유지 · 경로 재설정 {m.guide.resets}회</small></h3>
@@ -97,8 +124,9 @@ function App(){
  <span>조준　{itemName(m.guide.block)||'없음'}</span>
  <span>전방　{itemName(m.guide.ahead)} {m.guide.danger?'위험':m.guide.wall?'장애물':''}</span>
  {m.guide.water&&<span>물속</span>}{m.guide.mobs.map((v,i)=><span key={i}>{v.replace('hostile/','적대적 · ').replace('animal/','동물 · ')}</span>)}</div></article>}
+ <Journey m={m}/>
  <Book m={m}/>
- <article><h3>{m.baseline?'C 방식 기준선':m.level!=null?'Lv.'+m.level+' · '+m.level_name:'F 방식 · 단계별 학습'}<small>{!m.baseline&&m.promotion} · 단계 내 {fmt(m.level_steps,0)}스텝</small></h3>
+ <article><h3>{m.baseline?'C 방식 기준선':m.level!=null?'Lv.'+m.level+' · '+m.level_name:'G 방식 · 단계별 학습'}<small>{!m.baseline&&m.promotion} · 단계 내 {fmt(m.level_steps,0)}스텝</small></h3>
  <div className="stats">
  <Metric label="성장 보상" value={fmt(m.growth,3)}/><Metric label="반복 비용" value={fmt(m.penalty,3)}/>
  <Metric label="발견한 지역" value={fmt(m.regions,0)}/>
