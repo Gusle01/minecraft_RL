@@ -121,7 +121,7 @@ class Manager:
                 payload = checkpoint.load(self.folder, source)
                 if params["memory"] != payload["config"]["training"]["memory"]:
                     raise ValueError("체크포인트와 기억 설정이 다릅니다")
-                agent.restore(payload["model"])
+                agent.restore(payload["model"], legacy=payload["version"] == "0.7.0")
                 if train:
                     stats = payload["stats"]
                     checkpoint.restore_random(payload)
@@ -180,7 +180,8 @@ class Manager:
                 info = tracker.observe(before, env.state, tuple(action))
                 inputs = png(obs["rgb"].tobytes(), (96, 96))
                 wide = png(env.wide, (144, 81))
-                if train and (len(agent.batch) >= params["rollout"] or self.manual.is_set()):
+                end_practice = agent.practicing and agent.control_steps + len(agent.batch) >= params["practice_steps"]
+                if train and (len(agent.batch) >= params["rollout"] or self.manual.is_set() or end_practice):
                     losses = agent.update(obs)
                     stats["updates"] += 1
                 dt = max(1e-6, time.perf_counter() - start)
@@ -193,7 +194,8 @@ class Manager:
                                          "distance":info["distance"], "repeat":info["repeat"]})
                     self.metrics = dict(**point, **info, **losses, steps=stats["steps"],
                         seconds=stats["seconds"], updates=stats["updates"], fps=count/elapsed,
-                        action=action.tolist(), probs=probabilities, tick=env.state.tick)
+                        action=action.tolist(), probs=probabilities, tick=env.state.tick,
+                        body=obs["body"].tolist(), practicing=train and agent.practicing)
                 if writer:
                     for key, value in {**point, **losses, **info}.items():
                         writer.add_scalar(key, value, stats["steps"])

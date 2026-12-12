@@ -9,7 +9,7 @@ import numpy as np
 import torch
 
 from genesis.environment.gym_env import SurvivalEnv, observe, survival
-from genesis.environment.observation import Observation
+from genesis.environment.observation import Observation, Body
 from genesis.environment.protocol import RewardSignals, Telemetry
 from genesis.training.ppo import Agent, advantages
 from genesis.training import checkpoint
@@ -19,6 +19,7 @@ from genesis.monitoring.statistics import initial
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = json.loads((ROOT / "configs/default.json").read_text())
 CONFIG["training"].update(device="cpu", rollout=4, epochs=2)
+SENSE = Body(1., 1., 1., 0., 1., 0.)
 
 
 class Fake:
@@ -36,7 +37,7 @@ class Fake:
         dead = self.tick % 5 == 0
         frame = Observation(bytes([self.tick % 255])*27648, action.values())
         info = Telemetry(self.tick, RewardSignals(0 if dead else 20, 10, dead), (0, 0, self.tick))
-        return frame, info, bytes(34992)
+        return frame, info, bytes(34992), SENSE
 
 
 class LearningTests(unittest.TestCase):
@@ -48,7 +49,7 @@ class LearningTests(unittest.TestCase):
         env = SurvivalEnv(CONFIG, ROOT, Fake())
         first, _ = env.reset()
         self.assertTrue(env.observation_space.contains(first))
-        self.assertEqual(set(first), {"rgb", "previous"})
+        self.assertEqual(set(first), {"rgb", "previous", "body"})
         before = env.state
         after = Telemetry(21, RewardSignals(19, 0, False), (999, 20, -999))
         self.assertAlmostEqual(survival(before, after, CONFIG["reward"]), -0.49)
@@ -67,18 +68,18 @@ class LearningTests(unittest.TestCase):
                  for d, r in [(False, 1), (True, 2), (False, 5)]]
         self.assertEqual(advantages(batch, torch.ones(1), 1, 1).tolist(), [3, 2, 6])
 
-    def test_policy_cannot_see_telemetry(self):
+    def test_policy_cannot_see_private_telemetry(self):
         class DifferentWorld(Fake):
             def step(self, action, preview):
-                frame, state, wide = super().step(action, preview)
+                frame, state, wide, body = super().step(action, preview)
                 return frame, Telemetry(state.tick+10, RewardSignals(8, 2, False),
-                                        (-500, 200, 12)), bytes([1])*len(wide)
+                                        (-500, 200, 12)), bytes([1])*len(wide), body
         agent = Agent(CONFIG["training"])
         predictions = []
         for transport in (Fake(), DifferentWorld()):
             env = SurvivalEnv(CONFIG, ROOT, transport)
             env.reset()
-            obs = env.step(np.array([1, 0, 1, 0, 2, 0]))[0]
+            obs = env.step(np.array([1, 0, 1, 0, 2, 0, 0, 0, 0]))[0]
             with torch.no_grad():
                 heads, value, _ = agent.policy(*agent.inputs(obs))
                 predictions.append(torch.cat([value, *(h.logits.flatten() for h in heads)]))
@@ -88,7 +89,7 @@ class LearningTests(unittest.TestCase):
     def test_memory_and_novelty(self):
         agent = Agent(CONFIG["training"])
         frame = Observation(bytes([128])*27648, ())
-        obs = observe(frame, [0]*6)
+        obs = observe(frame, [0]*9, SENSE)
         agent.act(obs, "train")
         self.assertIsNotNone(agent.hidden)
         agent.record(obs, 0, True, True)
@@ -105,6 +106,26 @@ class LearningTests(unittest.TestCase):
         agent = Agent(dict(CONFIG["training"], memory=False))
         agent.act(obs, "evaluate")
         self.assertIsNone(agent.hidden)
+
+    def test_allowed_senses_and_controls(self):
+        from genesis.environment.gym_env import decode
+        frame = Observation(bytes(27648), ())
+        agent = Agent(CONFIG["training"])
+        obs = observe(frame, [0]*9, SENSE)
+        with torch.no_grad():
+            def logits(item):
+                heads, _, _ = agent.policy(*agent.inputs(item))
+                return torch.cat([h.logits for h in heads], 1)
+            base = logits(obs)
+            for i in range(6):
+                other = copy.deepcopy(obs)
+                other["body"][i] = 1 - other["body"][i]
+                self.assertFalse(torch.equal(base, logits(other)))
+        action = decode([1, 0, 1, 0, 0, 0, 2, 11, 2], CONFIG)
+        self.assertEqual(action.values(), (17, 0, 0, 8, 2, 11))
+        self.assertEqual(len(action.encode(bytes(32), True)), 38)
+        with self.assertRaises(ValueError):
+            Body(1, 1, 1, 0, 1, float("nan")).vector()
 
     def test_save_rng_and_retention(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -126,7 +147,9 @@ class LearningTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root/"configs").mkdir()
-            (root/"configs/default.json").write_text(json.dumps(CONFIG))
+            config = copy.deepcopy(CONFIG)
+            config["training"]["practice_steps"] = 4
+            (root/"configs/default.json").write_text(json.dumps(config))
             manager = Manager(root, lambda cfg, r: SurvivalEnv(cfg, r, Fake()))
             for mode in ("train", "evaluate", "amnesia", "random", "train"):
                 manager.command(mode, limit=8)
@@ -138,6 +161,21 @@ class LearningTests(unittest.TestCase):
             data = checkpoint.load(manager.folder, "latest")
             self.assertEqual(data["stats"]["steps"], 16)
             self.assertEqual(data["stats"]["updates"], 4)
+            self.assertEqual(data["model"]["control_steps"], 16)
             self.assertEqual(data["model"]["rnd"]["count"].item(), 16)
             self.assertTrue(data["model"]["optimizer"]["state"])
             self.assertTrue(data["model"]["predictor"]["state"])
+
+    def test_legacy_transfer(self):
+        agent = Agent(CONFIG["training"])
+        state = agent.state()
+        old = {k:t for k,t in state["policy"].items()
+               if k.split(".")[0] in {"vision", "memory", "actor", "critic"}}
+        state["policy"] = old
+        state["optimizer"]["param_groups"][0]["params"] = list(range(len(old)))
+        state.pop("control_steps")
+        restored = Agent(CONFIG["training"])
+        restored.restore(state, legacy=True)
+        self.assertTrue(all(torch.equal(v, restored.policy.state_dict()[k]) for k,v in old.items()))
+        self.assertTrue(restored.practicing)
+        self.assertEqual(restored.control_steps, 0)

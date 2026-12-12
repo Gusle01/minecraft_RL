@@ -67,9 +67,15 @@ function App(){
  ['평균 생존',m.deaths?clock(m.average):'—'],['최장 생존',m.deaths?clock(m.best):'—'],['이동 거리',fmt(m.distance)+' m'],['방문 면적',fmt(m.area,0)+' m²'],
  ['반복 비율',fmt(100*m.repeat)+'%'],['정지 시간',fmt(m.idle)+' s'],['초당 스텝',fmt(m.fps)],['학습 갱신',fmt(m.updates,0)]
  ].map(([label,value])=><Metric key={label} {...{label,value}}/>)}</div>
- <div className="inputs">{m.tick!=null&&<img src={src+'input'+stamp}/>}<div>정책 입력 · RGB 96 × 96<br/><small>화면과 이전 행동만 사용</small></div></div>
+ <div className="inputs">{m.tick!=null&&<img src={src+'input'+stamp}/>}<div>C 방식 · RGB 96 × 96<br/><small>화면 · 이전 행동 · 신체 감각 6개</small></div></div>
  </article>
  </section>
+ <article><h3>신체 감각 <small>{m.practicing?'기초 조작 연습':s.mode==='train'?'생존 및 호기심 학습':'C 방식'}</small></h3>
+ <div className="stats">{['체력','허기 충족도','산소','최근 피해','지면 접촉','속도'].map((label,i)=>{
+ const v=m.body?.[i]
+ const value=v==null?'—':i<3?fmt(v*100,1)+'%':i===5?fmt(v*4,3)+' 블록/틱':v?'예':'아니요'
+ return <Metric key={label} {...{label,value}}/>
+ })}</div></article>
  <section className="charts">{[['total','전체 보상','#87efba'],['survival','생존 보상','#87c8ff'],['curiosity','호기심 보상','#ffbd76']].map(([field,title,color])=><Graph key={field} data={s.history} {...{field,title,color}}/>)}</section>
 <section className="charts">{[['life','생존 시간 · 초','#87efba'],['area','방문 면적 · m²','#87c8ff'],['distance','이동 거리 · m','#ffbd76']].map(([field,title,color])=><Graph key={field} data={s.history} {...{field,title,color}}/>)}</section>
 <article><h3>반복 행동 분석 <small>현재 실행 구간</small></h3><div className="stats">
@@ -82,7 +88,7 @@ function App(){
  return <div key={j} className={m.action?.[i]===j?'picked':''}>{name} <b>{fmt(p,0)}%</b>
  <div className="track"><div style={{width:(p||0)+'%'}}/></div></div>})}</div>)}</article>
  <article><h3>최적화 및 시스템</h3><div className="stats">
- {Object.entries({policy:'정책 손실',value:'가치 손실',entropy:'엔트로피',rnd:'RND 손실'}).map(([k,v])=><Metric key={k} label={v} value={fmt(m[k],5)}/>)}
+ {Object.entries({policy:'정책 손실',value:'가치 손실',entropy:'엔트로피',rnd:'RND 손실',forward:'결과 예측 손실',inverse:'행동 추정 손실'}).map(([k,v])=><Metric key={k} label={v} value={fmt(m[k],5)}/>)}
  <Metric label="GPU" value={fmt(h.gpu)+'%'}/><Metric label="온도" value={fmt(h.temp)+' °C'}/>
  <Metric label="CPU" value={fmt(h.cpu)+'%'}/><Metric label="RAM" value={fmt(h.ram)+'%'}/>
  </div><p>VRAM <b>{fmt(h.vram,0)} / {fmt(h.capacity,0)} MiB</b></p>

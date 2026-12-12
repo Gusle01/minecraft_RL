@@ -3,6 +3,7 @@
   "lab_port": 47322, "action_ticks": 4, "turn_degrees": 12,
   "vision": {"width": 96, "height": 96},
   "training": {
+    "practice_steps": 32, "dynamics_weight": 0.1,
     "device": "cuda", "seed": 42, "rollout": 32, "epochs": 3,
     "learning_rate": 0.00025, "gamma": 0.99, "gae": 0.95, "clip": 0.2,
     "entropy": 0.01, "curiosity": 0.015, "rnd_rate": 0.0003,

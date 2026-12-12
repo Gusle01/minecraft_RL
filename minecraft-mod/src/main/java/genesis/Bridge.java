@@ -11,8 +11,9 @@ public final class Bridge {
                            double x, double y, double z) {}
     private static final int MAGIC = 0x47454e31;
     private final Supplier<CompletableFuture<Snapshot>> source;
-    public record Action(int buttons, int yaw, int pitch, int ticks) {}
-    public record Frame(Snapshot state, byte[] rgb, byte[] preview) {}
+    public record Action(int buttons, int yaw, int pitch, int ticks, int posture, int command) {}
+    public record Body(float health, float food, float air, float hurt, float grounded, float speed) {}
+    public record Frame(Snapshot state, byte[] rgb, byte[] preview, Body body) {}
     public interface Controller {
         CompletableFuture<Frame> submit(Action action);
         void release();
@@ -47,25 +48,30 @@ public final class Bridge {
                     Snapshot state;
                     byte[] rgb = null;
                     byte[] preview = null;
+                    Body body = null;
                     if (kind == 1 && size == 0) {
                         state = source.get().get(2, TimeUnit.SECONDS);
-                    } else if ((kind == 4 || kind == 6) && size == 36 && controller != null) {
+                    } else if (controller != null && (((kind == 4 || kind == 6) && size == 36)
+                            || (kind == 8 && size == 38))) {
                         if (!MessageDigest.isEqual(token, in.readNBytes(32))) break;
                         var action = new Action(in.readUnsignedByte(), in.readByte(),
-                                in.readByte(), in.readUnsignedByte());
+                                in.readByte(), in.readUnsignedByte(),
+                                kind == 8 ? in.readUnsignedByte() : 0,
+                                kind == 8 ? in.readUnsignedByte() : 0);
                         if (action.buttons() > 127 || Math.abs(action.yaw()) > 30
                                 || Math.abs(action.pitch()) > 30 || action.ticks() < 1
-                                || action.ticks() > 8) break;
+                                || action.ticks() > 8 || action.posture() > 2 || action.command() > 11) break;
                         Frame frame = controller.submit(action).get(3, TimeUnit.SECONDS);
                         state = frame == null ? null : frame.state();
                         if (frame != null) rgb = frame.rgb();
-                        if (frame != null && kind == 6) preview = frame.preview();
+                        if (frame != null && kind >= 6) preview = frame.preview();
+                        if (frame != null && kind == 8) body = frame.body();
                     } else break;
                     out.writeInt(MAGIC);
                     out.writeByte(1);
-                    out.writeByte(state == null ? 3 : rgb == null ? 2 : preview == null ? 5 : 7);
+                    out.writeByte(state == null ? 3 : rgb == null ? 2 : body != null ? 9 : preview == null ? 5 : 7);
                     out.writeShort(state == null ? 0 : 41 + (rgb == null ? 0 : rgb.length)
-                            + (preview == null ? 0 : preview.length));
+                            + (preview == null ? 0 : preview.length) + (body == null ? 0 : 24));
                     out.writeLong(step);
                     if (state != null) {
                         out.writeLong(state.tick());
@@ -77,6 +83,14 @@ public final class Bridge {
                         out.writeDouble(state.z());
                         if (rgb != null) out.write(rgb);
                         if (preview != null) out.write(preview);
+                        if (body != null) {
+                            out.writeFloat(body.health());
+                            out.writeFloat(body.food());
+                            out.writeFloat(body.air());
+                            out.writeFloat(body.hurt());
+                            out.writeFloat(body.grounded());
+                            out.writeFloat(body.speed());
+                        }
                     }
                     out.flush();
                 }

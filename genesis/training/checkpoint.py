@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 
 def catalog(folder):
@@ -15,7 +15,7 @@ def catalog(folder):
 
 def save(folder, agent, stats, config):
     folder.mkdir(exist_ok=True, parents=True)
-    name = f"genesis-{time.time_ns()}-{stats['steps']:010}.pt"
+    name = f"genesis-c-{time.time_ns()}-{stats['steps']:010}.pt"
     path = folder / name
     tmp = path.with_suffix(".tmp")
     state = np.random.get_state()
@@ -31,7 +31,8 @@ def save(folder, agent, stats, config):
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
-    for expired in catalog(folder)[max(1, config["training"]["keep"]):]:
+    current = [n for n in catalog(folder) if n.startswith("genesis-c-")]
+    for expired in current[max(1, config["training"]["keep"]):]:
         (folder / expired).unlink(missing_ok=True)
     return name
 
@@ -43,7 +44,9 @@ def load(folder, name):
     if name not in names:
         raise ValueError("선택한 체크포인트가 없습니다")
     payload = torch.load(folder / name, map_location="cpu", weights_only=True)
-    if payload["version"] != VERSION:
+    if payload["version"] == "0.7.0":
+        payload["config"]["training"].update(practice_steps=32, dynamics_weight=0.1)
+    elif payload["version"] != VERSION:
         raise ValueError("체크포인트 형식이 호환되지 않습니다")
     return payload
 

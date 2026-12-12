@@ -3,6 +3,8 @@ package genesis;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.DeathScreen;
+import net.minecraft.client.gui.screen.ingame.InventoryScreen;
+import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.texture.NativeImage;
 import net.minecraft.client.util.ScreenshotRecorder;
@@ -21,6 +23,8 @@ public final class Driver implements Bridge.Controller {
     private boolean applied;
     private long deadline;
     private boolean respawning;
+    private InventoryScreen inventory;
+    private int cursorX, cursorY;
 
     Driver(MinecraftClient client) {
         this.client = client;
@@ -61,11 +65,17 @@ public final class Driver implements Bridge.Controller {
     }
 
     private void keys(int mask) {
+        keys(mask, 0);
+    }
+
+    private void keys(int mask, int posture) {
         var o = client.options;
         KeyBinding[] keys = {o.forwardKey, o.leftKey, o.backKey, o.rightKey,
                 o.jumpKey, o.attackKey, o.useKey};
         for (int i = 0; i < keys.length; i++) keys[i].setPressed((mask & (1 << i)) != 0);
-        held = mask != 0;
+        o.sprintKey.setPressed(posture == 1);
+        o.sneakKey.setPressed(posture == 2);
+        held = mask != 0 || posture != 0;
     }
 
     private void finish(Bridge.Frame frame) {
@@ -83,12 +93,52 @@ public final class Driver implements Bridge.Controller {
 
     private boolean available() {
         return local() && world == client.world && !client.isPaused() && client.getOverlay() == null
-                && (client.currentScreen == null || client.currentScreen instanceof DeathScreen);
+                && (client.currentScreen == null || client.currentScreen instanceof DeathScreen
+                    || client.currentScreen == inventory);
+    }
+
+    public void cursor(DrawContext context) {
+        if (inventory == null || client.currentScreen != inventory) return;
+        context.fill(cursorX-4, cursorY-1, cursorX+5, cursorY+2, 0xff00ffad);
+        context.fill(cursorX-1, cursorY-4, cursorX+2, cursorY+5, 0xff00ffad);
+    }
+
+    private void controls() {
+        var p = client.player;
+        int cmd = action.command();
+        if (cmd == 1) {
+            if (client.currentScreen == null) {
+                inventory = new InventoryScreen(p);
+                client.setScreen(inventory);
+                cursorX = inventory.width / 2;
+                cursorY = inventory.height / 2;
+            } else if (client.currentScreen == inventory) {
+                p.closeHandledScreen();
+                inventory = null;
+            }
+            return;
+        }
+        if (client.currentScreen != null) {
+            if (client.currentScreen != inventory) return;
+            cursorX = MathHelper.clamp(cursorX + action.yaw(), 0, inventory.width - 1);
+            cursorY = MathHelper.clamp(cursorY + action.pitch(), 0, inventory.height - 1);
+            if ((action.buttons() & 96) != 0) {
+                int button = (action.buttons() & 32) != 0 ? 0 : 1;
+                inventory.mouseClicked(cursorX, cursorY, button);
+                inventory.mouseReleased(cursorX, cursorY, button);
+            }
+            return;
+        }
+        if (cmd == 2) p.dropSelectedItem(false);
+        if (cmd >= 3) p.getInventory().selectedSlot = cmd - 3;
+        p.setYaw(p.getYaw() + action.yaw());
+        p.setPitch(MathHelper.clamp(p.getPitch() + action.pitch(), -90f, 90f));
     }
 
     public void startTick() {
         applied = false;
         lab.open(client);
+        if (inventory != null && client.currentScreen != inventory) inventory = null;
         if (respawning && (!local() || (!client.player.isDead() && client.currentScreen == null))) {
             respawning = false;
         }
@@ -104,11 +154,10 @@ public final class Driver implements Bridge.Controller {
             if (held) keys(0);
             return;
         }
-        if (remaining == action.ticks()) {
-            p.setYaw(p.getYaw() + action.yaw());
-            p.setPitch(MathHelper.clamp(p.getPitch() + action.pitch(), -90f, 90f));
-        }
-        keys(action.buttons());
+        if (remaining == action.ticks()) controls();
+        if (client.currentScreen == null && action.command() != 1)
+            keys(action.buttons(), action.posture());
+        else if (held) keys(0);
         applied = true;
     }
 
@@ -128,7 +177,12 @@ public final class Driver implements Bridge.Controller {
                 finish(null);
                 return;
             }
-            finish(new Bridge.Frame(state, resize(full, 96, 96), resize(full, 144, 81)));
+            var p = client.player;
+            var body = new Bridge.Body(state.health() / Math.max(1f, p.getMaxHealth()),
+                    state.hunger() / 20f, (float)p.getAir() / Math.max(1, p.getMaxAir()),
+                    p.hurtTime > 0 ? 1f : 0f, p.isOnGround() ? 1f : 0f,
+                    (float)(p.isOnGround() ? p.getVelocity().horizontalLength() : p.getVelocity().length()));
+            finish(new Bridge.Frame(state, resize(full, 96, 96), resize(full, 144, 81), body));
             lab.checkRespawn(client);
             if (state.dead() && !client.world.getLevelProperties().isHardcore()) {
                 respawning = true;

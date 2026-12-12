@@ -1,4 +1,25 @@
 from dataclasses import dataclass
+from struct import Struct
+from math import isfinite
+
+BODY = Struct(">6f")
+SENSES = ("health", "food", "air", "hurt", "grounded", "speed")
+
+
+@dataclass(frozen=True, slots=True)
+class Body:
+    health: float
+    food: float
+    air: float
+    hurt: float
+    grounded: float
+    speed: float
+
+    def vector(self):
+        values = tuple(getattr(self, key) for key in SENSES)
+        if not all(map(isfinite, values)):
+            raise ValueError("신체 정보에 유효하지 않은 값이 있습니다")
+        return tuple(max(0., min(1., v)) for v in values[:-1]) + (max(0., min(1., self.speed / 4)),)
 
 
 @dataclass(frozen=True, slots=True)

@@ -16,7 +16,8 @@ class Fixture {
                     rgb[1] = (byte) action.yaw();
                     rgb[2] = (byte) action.pitch();
                     rgb[3] = (byte) action.ticks();
-                    return CompletableFuture.completedFuture(new Bridge.Frame(state, rgb, new byte[144*81*3]));
+                    return CompletableFuture.completedFuture(new Bridge.Frame(state, rgb, new byte[144*81*3],
+                            new Bridge.Body(.875f, .4f, 1f, 0f, 1f, .25f)));
                 }
                 public void release() {}
             };

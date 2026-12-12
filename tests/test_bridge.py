@@ -69,7 +69,9 @@ class ProtocolTests(unittest.TestCase):
                 self.assertEqual(stats.tick, 712)
                 self.assertIsNone(query(sock, 1))
                 self.assertEqual(query(sock, 2), stats)
-                obs, state, wide = exchange(sock, 3, bytes(32), action, True)
+                obs, state, wide, body = exchange(sock, 3, bytes(32), action, True)
+                self.assertAlmostEqual(body.health, 0.875)
+                self.assertAlmostEqual(body.vector()[-1], 0.0625)
                 self.assertEqual((obs, state, len(wide)), (observation, stats, 34992))
             with socket.create_connection(address, 3) as sock:
                 self.assertEqual(query(sock, 0), stats)

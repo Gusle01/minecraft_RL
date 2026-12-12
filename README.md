@@ -1,6 +1,14 @@
 # Project Genesis
 
-Minecraft Java Edition 1.21.1 싱글플레이에서 직접 플레이하며 생존을 학습하는 로컬 연구 프로젝트다. 0.7.0에서는 무작위 초기화한 CNN과 LSTM에 PPO 및 RND를 연결했다. 게임 화면과 이전 행동만 정책에 전달한다. 학습 성과는 아직 검증하지 않았다.
+Minecraft Java Edition 1.21.1 싱글플레이에서 직접 플레이하며 생존을 학습하는 로컬 연구 프로젝트다. 0.8.0은 사용자 승인에 따라 C 방식을 사용한다. 게임 화면과 이전 행동에 체력, 허기 충족도, 산소, 최근 피해, 지면 접촉, 속도를 추가한다. 좌표·시간·사망 플래그·아이템 내부 정보는 정책에 전달하지 않는다.
+
+## C 방식
+
+최초 32스텝은 직접 선택한 행동에서 다음 화면의 특징과 신체 변화를 예측하고 반대로 어떤 행동이 있었는지 추정하는 조작 연습에 쓴다. 이후 PPO와 RND 생존 학습 중에도 두 예측을 보조 과제로 유지한다. 이 연습 횟수는 조작 숙련을 보장하지 않는다. 공략, 플레이 시연, 제작법, 행동별 보상은 사용하지 않는다.
+
+기본 이동과 시점 외에 달리기, 웅크리기, 가방 열기·닫기, 한 개 버리기, 핫바 1~9와 조작 길이를 선택할 수 있다. 에이전트가 연 가방에서는 시점 조작과 클릭이 가상 커서에 적용된다. 인벤토리 밖의 게임 메뉴에서는 제어가 중단될 수 있다. 조작 검사에는 다른 월드와 분리된 runLab을 사용한다.
+
+0.7.0 저장본은 처음 학습할 때 이전 모델과 옵티마이저를 가져온다. 새 모듈만 무작위 초기화한다. 새 저장본은 genesis-c- 접두사를 사용하며 C 방식 보관 개수에 이전 버전은 포함하지 않는다. 버전을 바꿀 때는 기존 서버와 게임을 종료한 뒤 setup.ps1과 start.ps1을 다시 실행한다. 브라우저도 새로고침한다.
 
 ## 관제실에서 시작하기
 
@@ -65,7 +73,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 offl
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 build
 ```
 
-진단에서 GPU 역전파 성공, 회귀 검사에서 OK, 빌드에서 BUILD SUCCESSFUL을 확인한다. 결과물은 minecraft-mod/build/libs/genesis-0.7.0.jar다.
+진단에서 GPU 역전파 성공, 회귀 검사에서 OK, 빌드에서 BUILD SUCCESSFUL을 확인한다. 결과물은 minecraft-mod/build/libs/genesis-0.8.0.jar다.
 
 ## 실제 게임 검사
 
