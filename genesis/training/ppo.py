@@ -1,7 +1,8 @@
 from dataclasses import dataclass
 import torch
 from torch.nn.utils import clip_grad_norm_
-from genesis.brain.policy import Policy, likelihood
+from genesis.brain import commands
+from genesis.brain.policy import Policy, likelihood, encode
 from genesis.brain.curiosity import RND
 
 
@@ -10,6 +11,7 @@ class Transition:
     image: torch.Tensor
     previous: torch.Tensor
     body: torch.Tensor
+    mask: torch.Tensor
     action: torch.Tensor
     logp: torch.Tensor
     value: torch.Tensor
@@ -17,6 +19,7 @@ class Transition:
     done: bool
     following: torch.Tensor
     next_body: torch.Tensor
+    outcomes: torch.Tensor
 
 
 def advantages(batch, bootstrap, gamma, lam):
@@ -56,24 +59,26 @@ class Agent:
                 torch.as_tensor(obs["body"], device=self.device)[None])
 
     @torch.no_grad()
-    def act(self, obs, mode):
+    def act(self, obs, mode, level=7, gui=False, baseline=False):
         x, previous, body = self.inputs(obs)
         if not self.batch:
             self.initial = self.hidden
         heads, value, self.hidden = self.policy(x, previous, body, self.hidden)
-        if mode == "random":
-            heads = [torch.distributions.Categorical(logits=torch.zeros_like(h.logits)) for h in heads]
-        action = torch.stack([h.sample() for h in heads], -1)
-        self.current = (x, previous, body, action, likelihood(heads, action), value)
+        mask = torch.tensor([commands.limits(level, gui)], device=self.device)
+        if not baseline:
+            heads = commands.restrict(heads, mask, mode == "random")
+        action = commands.sample(heads)
+        self.current = (x, previous, body, mask, action, likelihood(heads, action), value)
         return action[0].cpu().numpy(), [h.probs[0].tolist() for h in heads]
 
     @torch.no_grad()
-    def record(self, obs, reward, done, train):
+    def record(self, obs, reward, done, train, outcomes=(False,)*9, allow_novelty=True):
         x = self.image(obs)
-        bonus = self.cfg["curiosity"] * self.rnd.novelty(x, train).item()
+        bonus = self.cfg["curiosity"] * self.rnd.novelty(x, train).item() if allow_novelty else 0.
         if train:
             next_body = torch.as_tensor(obs["body"], device=self.device)[None]
-            self.batch.append(Transition(*self.current, reward + bonus, done, x, next_body))
+            labels = torch.tensor([outcomes], device=self.device, dtype=torch.float32)
+            self.batch.append(Transition(*self.current, reward + bonus, done, x, next_body, labels))
         if done:
             self.hidden = None
         return bonus
@@ -86,21 +91,24 @@ class Agent:
             returns = adv + torch.cat([t.value for t in data])
             if adv.numel() > 1:
                 adv = (adv - adv.mean()) / (adv.std(unbiased=False) + 1e-8)
-        images, previous, body, actions, old, following, next_body = (
+        images, previous, body, masks, actions, old, following, next_body, labels = (
             torch.cat([getattr(t, name) for t in data])
-            for name in ("image", "previous", "body", "action", "logp", "following", "next_body"))
+            for name in ("image", "previous", "body", "mask", "action", "logp", "following", "next_body", "outcomes"))
         with torch.no_grad():
             target = torch.cat([self.rnd.target(following), next_body], 1)
         starts = [i+1 for i, t in enumerate(data[:-1]) if t.done]
         for _ in range(cfg["epochs"]):
             heads, values, context = self.policy(images, previous, body, self.initial, starts, auxiliary=True)
+            heads = commands.restrict(heads, masks)
+            predicted = self.policy.rules(torch.cat([context, encode(actions)], 1))
+            rules = torch.nn.functional.binary_cross_entropy_with_logits(predicted, labels)
             forward, inverse = self.policy.control_loss(context, actions, target)
             ratio = (likelihood(heads, actions) - old).exp()
             clipped = ratio.clamp(1-cfg["clip"], 1+cfg["clip"])
             policy = -torch.minimum(adv * ratio, adv * clipped).mean()
             value = (values - returns).square().mean()
-            entropy = sum(h.entropy() for h in heads).mean()
-            loss = forward + inverse
+            entropy = commands.entropy(heads).mean()
+            loss = forward + inverse + rules
             if not self.practicing:
                 loss = policy + 0.5 * value - cfg["entropy"] * entropy + cfg["dynamics_weight"] * loss
             self.optimizer.zero_grad(set_to_none=True)
@@ -114,7 +122,7 @@ class Agent:
         self.predictor.step()
         self.control_steps += len(data)
         self.batch.clear()
-        return dict(policy=policy.item(), value=value.item(), entropy=entropy.item(), rnd=rnd.item(),
+        return dict(policy=policy.item(), value=value.item(), entropy=entropy.item(), rnd=rnd.item(), rules=rules.item(),
                     forward=forward.item(), inverse=inverse.item(), control_steps=self.control_steps)
 
     def state(self):
@@ -122,14 +130,16 @@ class Agent:
         result["control_steps"] = self.control_steps
         return result
 
-    def restore(self, state, legacy=False):
+    def restore(self, state, legacy=False, from_c=False):
         self.hidden = self.initial = None
         self.batch.clear()
-        if legacy:
+        if legacy or from_c:
             old = state["policy"]
             merged = self.policy.state_dict()
             required = {k for k in merged if k.split(".")[0] in
                         ("vision", "memory", "project", "actor", "critic")}
+            if from_c:
+                required = {k for k in merged if not k.startswith("rules.")}
             if set(old) != required:
                 raise ValueError("기존 정책의 구조가 다릅니다")
             merged.update(old)
@@ -138,7 +148,7 @@ class Agent:
             if group["params"] != ids[:len(old)]:
                 raise ValueError("기존 옵티마이저 순서가 다릅니다")
             optimizer = dict(state["optimizer"], param_groups=[dict(group, params=ids)])
-            state = dict(state, policy=merged, optimizer=optimizer, control_steps=0)
+            state = dict(state, policy=merged, optimizer=optimizer, control_steps=state.get("control_steps", 0))
         self.control_steps = state["control_steps"]
         for key in ("policy", "optimizer", "rnd", "predictor"):
             getattr(self, key).load_state_dict(state[key])

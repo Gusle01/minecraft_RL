@@ -34,6 +34,7 @@ class Policy(nn.Module):
         self.controls = nn.Linear(128, extra)
         self.dynamics = nn.Sequential(nn.Linear(128 + sum(DIMS), 128), nn.SiLU(), nn.Linear(128, 70))
         self.inverse = nn.Sequential(nn.Linear(128 + 70, 128), nn.SiLU(), nn.Linear(128, sum(DIMS)))
+        self.rules = nn.Linear(128 + sum(DIMS), 9)
 
     def forward(self, images, previous, body, hidden=None, starts=(), auxiliary=False):
         features = self.vision(images)

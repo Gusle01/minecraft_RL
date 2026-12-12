@@ -69,10 +69,17 @@ function App(){
  ['평균 생존',m.deaths?clock(m.average):'—'],['최장 생존',m.deaths?clock(m.best):'—'],['이동 거리',fmt(m.distance)+' m'],['방문 면적',fmt(m.area,0)+' m²'],
  ['반복 비율',fmt(100*m.repeat)+'%'],['정지 시간',fmt(m.idle)+' s'],['초당 스텝',fmt(m.fps)],['학습 갱신',fmt(m.updates,0)]
  ].map(([label,value])=><Metric key={label} {...{label,value}}/>)}</div>
- <div className="inputs">{m.tick!=null&&<img src={src+'input'+stamp}/>}<div>C 방식 · RGB 96 × 96<br/><small>화면 · 이전 행동 · 신체 감각 6개</small></div></div>
+ <div className="inputs">{m.tick!=null&&<img src={src+'input'+stamp}/>}<div>{m.baseline?'C 평가':'D 방식'} · RGB 96 × 96<br/><small>화면 · 이전 행동 · 신체 감각 6개</small></div></div>
  </article>
  </section>
- <article><h3>신체 감각 <small>{m.practicing?'기초 조작 연습':s.mode==='train'?'생존 및 호기심 학습':'C 방식'}</small></h3>
+ <article><h3>{m.baseline?'C 방식 기준선':m.level!=null?'Lv.'+m.level+' · '+m.level_name:'D 방식 · 단계별 학습'}<small>{!m.baseline&&m.promotion} · 단계 내 {fmt(m.level_steps,0)}스텝</small></h3>
+ <div className="stats">
+ <Metric label="성장 보상" value={fmt(m.growth,3)}/><Metric label="반복 비용" value={fmt(m.penalty,3)}/>
+ <Metric label="발견한 지역" value={fmt(m.regions,0)}/>
+ <Metric label="슬롯 선택 비율" value={fmt(100*m.slot_rate)+'%'}/><Metric label="가방 열기 비율" value={fmt(100*m.bag_rate)+'%'}/>
+ <Metric label="명령 반복 비율" value={fmt(100*m.command_repeat)+'%'}/>
+ </div><div className="actions">{m.recent?.length?m.recent.map((v,i)=><span key={i}>{v}</span>):<small>성장 기록 대기 중</small>}</div></article>
+ <article><h3>신체 감각 <small>{m.practicing?'기초 조작 연습':s.mode==='train'?'생존 · 호기심 · 성장 학습':'신체 정보'}</small></h3>
  <div className="stats">{['체력','허기 충족도','산소','최근 피해','지면 접촉','속도'].map((label,i)=>{
  const v=m.body?.[i]
  const value=v==null?'—':i<3?fmt(v*100,1)+'%':i===5?fmt(v*4,3)+' 블록/틱':v?'예':'아니요'
@@ -84,13 +91,13 @@ function App(){
 {[['jump_rate','점프'],['turn_rate','이동 없는 회전'],['noop_rate','무입력'],['click_rate','클릭']].map(([key,label])=><Metric key={key} label={label} value={fmt(100*m[key])+'%'}/>)}
 <Metric label="최장 정지" value={fmt(m.longest_idle)+' s'}/><Metric label="스텝당 방문 면적" value={fmt(m.exploration_rate,3)+' m²'}/></div></article>
  <section className="grid">
- <article><h3>행동 선택 확률 <small>그룹별 합계 100%</small></h3>
+ <article><h3>행동 선택 확률 <small>슬롯 1~9 합계 {m.probs?fmt(m.probs[7].slice(3).reduce((x,y)=>x+y,0)*100,2)+'%':'—'}</small></h3>
  {s.labels.map((group,i)=><div className="group" key={i}>{group.map((name,j)=>{
  const p=m.probs?.[i][j]*100
  return <div key={j} className={m.action?.[i]===j?'picked':''}>{name} <b>{fmt(p,0)}%</b>
  <div className="track"><div style={{width:(p||0)+'%'}}/></div></div>})}</div>)}</article>
  <article><h3>최적화 및 시스템</h3><div className="stats">
- {Object.entries({policy:'정책 손실',value:'가치 손실',entropy:'엔트로피',rnd:'RND 손실',forward:'결과 예측 손실',inverse:'행동 추정 손실'}).map(([k,v])=><Metric key={k} label={v} value={fmt(m[k],5)}/>)}
+ {Object.entries({policy:'정책 손실',value:'가치 손실',entropy:'엔트로피',rnd:'RND 손실',forward:'결과 예측 손실',inverse:'행동 추정 손실',rules:'게임 규칙 예측 손실'}).map(([k,v])=><Metric key={k} label={v} value={fmt(m[k],5)}/>)}
  <Metric label="GPU" value={fmt(h.gpu)+'%'}/><Metric label="온도" value={fmt(h.temp)+' °C'}/>
  <Metric label="CPU" value={fmt(h.cpu)+'%'}/><Metric label="RAM" value={fmt(h.ram)+'%'}/>
  </div><p>VRAM <b>{fmt(h.vram,0)} / {fmt(h.capacity,0)} MiB</b></p>

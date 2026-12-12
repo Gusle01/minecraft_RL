@@ -2,6 +2,13 @@
   "port": 47321, "timeout": 4, "attempts": 3, "hz": 5,
   "lab_port": 47322, "action_ticks": 4, "turn_degrees": 12,
   "vision": {"width": 96, "height": 96},
+  "growth": {
+    "region": 0.05, "mined": 1.0, "item": 1.0, "food": 2.0, "craft": 3.0,
+    "best": 1.0, "repeat_slot": -0.01, "repeat_bag": -0.05,
+    "region_size": 16, "repeat_window": 10, "record_margin": 30,
+    "min_steps": [64, 128, 256, 256, 256, 256, 512],
+    "max_steps": [256, 512, 1024, 1536, 2048, 2048, 4096]
+  },
   "training": {
     "practice_steps": 32, "dynamics_weight": 0.1,
     "device": "cuda", "seed": 42, "rollout": 32, "epochs": 3,

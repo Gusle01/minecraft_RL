@@ -19,6 +19,10 @@ class Telemetry:
     tick: int
     reward: RewardSignals
     position: tuple[float, float, float]
+    gui: bool = False
+    events: tuple[str, ...] = ()
+    night: bool = False
+    tool: bool = False
 
 
 def receive(sock, size):

@@ -17,6 +17,7 @@ from genesis.monitoring.statistics import Tracker, initial
 from . import checkpoint
 from .ppo import Agent
 from .power import SleepGuard
+from .growth import Growth, LEVELS, outcomes
 
 
 def png(rgb, size):
@@ -86,8 +87,13 @@ class Manager:
             if op == "load":
                 data = checkpoint.load(self.folder, name)
                 self.selected = checkpoint.catalog(self.folder)[0] if name == "latest" else name
-                self.config = data["config"]
-                self.metrics = {k:v for k,v in data["stats"].items() if k != "lives"}
+                self.config = {**self.config, **data["config"]}
+                self.metrics = {k:v for k,v in data["stats"].items() if k not in ("lives","growth")}
+                saved_growth = data["stats"].get("growth")
+                if saved_growth:
+                    self.metrics.update(level=saved_growth["level"], level_name=LEVELS[saved_growth["level"]],
+                                        promotion=saved_growth["reason"], recent=saved_growth["recent"],
+                                        level_steps=saved_growth["age"])
                 self.history.clear()
                 self.frames.clear()
                 self.mode = ""
@@ -122,21 +128,30 @@ class Manager:
             agent = Agent(params)
             stats = initial()
             source = self.selected if self.mode != "random" else ""
+            baseline = False
+            evaluation_level = 7
             if source:
                 payload = checkpoint.load(self.folder, source)
                 if params["memory"] != payload["config"]["training"]["memory"]:
                     raise ValueError("체크포인트와 기억 설정이 다릅니다")
-                agent.restore(payload["model"], legacy=payload["version"] == "0.7.0")
+                from_c = payload["version"] == "0.8.0"
+                agent.restore(payload["model"], legacy=payload["version"] == "0.7.0", from_c=from_c)
+                baseline = from_c and not train
+                evaluation_level = payload["stats"].get("growth", {}).get("level", 7)
                 if train:
                     stats = payload["stats"]
                     checkpoint.restore_random(payload)
                 del payload
             agent.policy.train(train)
             tracker = Tracker(stats)
+            growth = Growth(cfg["growth"], stats, train)
+            if not train:
+                growth.data["level"] = evaluation_level
             env = self.factory(cfg, self.root)
             if train:
                 writer = SummaryWriter(str(self.root / "logs/tensorboard" / str(time.time_ns())))
             obs, _ = env.reset(seed=seed)
+            growth.start(env.state)
             last_save = stats["steps"]
             count, elapsed = 0, 0.
             losses = {}
@@ -171,22 +186,28 @@ class Manager:
                     if train:
                         self.power.set_active(True)
                     obs, _ = env.reset()
+                    growth.start(env.state)
                     paused = False
                     self.status = "실행 중"
                 start = time.perf_counter()
                 before = env.state
                 if self.mode == "amnesia":
                     agent.hidden = None
-                action, probabilities = agent.act(obs, self.mode)
+                action, probabilities = agent.act(obs, self.mode, growth.data["level"], before.gui, baseline)
                 if self.stop.is_set():
                     break
                 obs, reward, done, _, _ = env.step(action)
                 if self.emergency.is_set():
                     break
-                bonus = agent.record(obs, reward, done, train)
+                progress = growth.step(before, env.state, action)
+                extra = progress["growth"] + progress["penalty"]
+                eligible = not (before.gui or env.state.gui or action[7] != 0)
+                bonus = agent.record(obs, reward + extra, done, train,
+                                     outcomes(before, env.state), eligible)
                 count += 1
                 stats["steps"] += 1
                 info = tracker.observe(before, env.state, tuple(action))
+                info.update(progress)
                 inputs = png(obs["rgb"].tobytes(), (96, 96))
                 wide = png(env.wide, (144, 81))
                 end_practice = agent.practicing and agent.control_steps + len(agent.batch) >= params["practice_steps"]
@@ -196,12 +217,15 @@ class Manager:
                 dt = max(1e-6, time.perf_counter() - start)
                 elapsed += dt
                 stats["seconds"] += dt
-                point = dict(step=stats["steps"], survival=reward, curiosity=bonus, total=reward+bonus)
+                point = dict(step=stats["steps"], survival=reward, curiosity=bonus, total=reward+bonus+extra)
                 with self.lock:
                     self.frames = {"input": inputs, "game": wide}
                     self.history.append({**point, "area":info["area"], "life":info["life"],
+                                         "growth":progress["growth"], "penalty":progress["penalty"],
                                          "distance":info["distance"], "repeat":info["repeat"]})
                     self.metrics = dict(**point, **info, **losses, steps=stats["steps"],
+                        level_name=LEVELS[progress["level"]], recent=growth.data["recent"],
+                        promotion=growth.data["reason"], baseline=baseline,
                         seconds=stats["seconds"], updates=stats["updates"], fps=count/elapsed,
                         action=action.tolist(), probs=probabilities, tick=env.state.tick,
                         body=obs["body"].tolist(), practicing=train and agent.practicing)
@@ -212,6 +236,7 @@ class Manager:
                         store()
                 if done and not self.stop.is_set() and (not limit or count < limit):
                     obs, _ = env.reset()
+                    growth.start(env.state)
             if not self.emergency.is_set():
                 if train:
                     if agent.batch:

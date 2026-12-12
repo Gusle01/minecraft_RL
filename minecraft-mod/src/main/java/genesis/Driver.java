@@ -4,6 +4,8 @@ import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.DeathScreen;
 import net.minecraft.client.gui.screen.ingame.InventoryScreen;
+import net.minecraft.client.gui.screen.ingame.CraftingScreen;
+import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.texture.NativeImage;
@@ -23,7 +25,7 @@ public final class Driver implements Bridge.Controller {
     private boolean applied;
     private long deadline;
     private boolean respawning;
-    private InventoryScreen inventory;
+    private HandledScreen<?> inventory;
     private int cursorX, cursorY;
 
     Driver(MinecraftClient client) {
@@ -92,6 +94,11 @@ public final class Driver implements Bridge.Controller {
     }
 
     private boolean available() {
+        if (client.currentScreen instanceof CraftingScreen table && inventory != table) {
+            inventory = table;
+            cursorX = table.width / 2;
+            cursorY = table.height / 2;
+        }
         return local() && world == client.world && !client.isPaused() && client.getOverlay() == null
                 && (client.currentScreen == null || client.currentScreen instanceof DeathScreen
                     || client.currentScreen == inventory);
@@ -182,7 +189,10 @@ public final class Driver implements Bridge.Controller {
                     state.hunger() / 20f, (float)p.getAir() / Math.max(1, p.getMaxAir()),
                     p.hurtTime > 0 ? 1f : 0f, p.isOnGround() ? 1f : 0f,
                     (float)(p.isOnGround() ? p.getVelocity().horizontalLength() : p.getVelocity().length()));
-            finish(new Bridge.Frame(state, resize(full, 96, 96), resize(full, 144, 81), body));
+            finish(new Bridge.Frame(state, resize(full, 96, 96), resize(full, 144, 81), body,
+                    GrowthEvents.drain(inventory != null && inventory == client.currentScreen,
+                            client.world.isNight(),
+                            p.getMainHandStack().contains(net.minecraft.component.DataComponentTypes.TOOL))));
             lab.checkRespawn(client);
             if (state.dead() && !client.world.getLevelProperties().isHardcore()) {
                 respawning = true;
