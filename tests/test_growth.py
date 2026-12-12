@@ -83,7 +83,7 @@ class GrowthTests(unittest.TestCase):
         config = dict(CFG["training"], device="cpu")
         a = Agent(config)
         c = a.state()
-        c["policy"] = {k:v for k,v in c["policy"].items() if not k.startswith("rules.")}
+        c["policy"] = {k:v for k,v in c["policy"].items() if not k.startswith(("rules.", "items."))}
         c["optimizer"]["param_groups"][0]["params"] = list(range(len(c["policy"])))
         c["control_steps"] = 1000
         b = Agent(config)

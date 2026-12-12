@@ -3,6 +3,8 @@ from torch import nn
 from torch.nn import functional as F
 from torch.distributions import Categorical
 from genesis.environment.gym_env import BASE_DIMS, DIMS
+from genesis.environment.knowledge import WIDTH
+from .items import ItemPolicy
 
 
 def encode(actions):
@@ -35,9 +37,14 @@ class Policy(nn.Module):
         self.dynamics = nn.Sequential(nn.Linear(128 + sum(DIMS), 128), nn.SiLU(), nn.Linear(128, 70))
         self.inverse = nn.Sequential(nn.Linear(128 + 70, 128), nn.SiLU(), nn.Linear(128, sum(DIMS)))
         self.rules = nn.Linear(128 + sum(DIMS), 9)
+        self.items = ItemPolicy(WIDTH)
 
-    def forward(self, images, previous, body, hidden=None, starts=(), auxiliary=False):
+    def forward(self, images, previous, body, knowledge=None, hidden=None, starts=(), auxiliary=False,
+                with_items=False, random=False):
         features = self.vision(images)
+        if knowledge is not None:
+            addition, keys = self.items.features(knowledge)
+            features = features + addition
         base, extra = encode(previous).split([sum(BASE_DIMS), sum(DIMS)-sum(BASE_DIMS)], 1)
         context = self.senses(torch.cat([physical_features(body), extra], 1))
         x = torch.cat([features + context, base], 1)
@@ -57,6 +64,9 @@ class Policy(nn.Module):
             x = torch.cat(chunks)
         logits = torch.cat([self.actor(x), self.controls(x)], 1)
         heads = [Categorical(logits=z) for z in logits.split(DIMS, -1)]
+        if with_items:
+            choices = self.items.choices(x, keys, knowledge[:,:,0].bool(), random)
+            return heads, self.critic(x).flatten(), x if auxiliary else hidden, choices
         if auxiliary:
             return heads, self.critic(x).flatten(), x
         return heads, self.critic(x).flatten(), hidden

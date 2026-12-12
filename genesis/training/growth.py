@@ -62,7 +62,8 @@ class Growth:
         d["clicks"] += int(before.gui and command == 0 and action[3] != 0)
         bonus = penalty = 0.
         entries = []
-        if command >= 3 and not before.gui:
+        equip = len(action) > 9 and 3 <= action[9] < 39
+        if (command >= 3 or equip) and not before.gui:
             self.slots += 1
             if self.count - self.slot <= cfg["repeat_window"]:
                 penalty = cfg["repeat_slot"]

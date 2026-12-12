@@ -49,7 +49,7 @@ class LearningTests(unittest.TestCase):
         env = SurvivalEnv(CONFIG, ROOT, Fake())
         first, _ = env.reset()
         self.assertTrue(env.observation_space.contains(first))
-        self.assertEqual(set(first), {"rgb", "previous", "body"})
+        self.assertEqual(set(first), {"rgb", "previous", "body", "knowledge"})
         before = env.state
         after = Telemetry(21, RewardSignals(19, 0, False), (999, 20, -999))
         self.assertAlmostEqual(survival(before, after, CONFIG["reward"]), -0.49)
@@ -79,7 +79,7 @@ class LearningTests(unittest.TestCase):
         for transport in (Fake(), DifferentWorld()):
             env = SurvivalEnv(CONFIG, ROOT, transport)
             env.reset()
-            obs = env.step(np.array([1, 0, 1, 0, 2, 0, 0, 0, 0]))[0]
+            obs = env.step(np.array([1, 0, 1, 0, 2, 0, 0, 0, 0, 0]))[0]
             with torch.no_grad():
                 heads, value, _ = agent.policy(*agent.inputs(obs))
                 predictions.append(torch.cat([value, *(h.logits.flatten() for h in heads)]))

@@ -18,6 +18,25 @@ function Graph({data,field,title,color}){
  <small>{data.length?'스텝 '+data[0].step+' – '+data.at(-1).step:'관측 대기 중'}</small></article>
 }
 const params={learning_rate:'학습률',curiosity:'호기심 가중치',entropy:'엔트로피 계수',rollout:'업데이트 간격',save_every:'저장 간격',keep:'보관 개수'}
+const itemName=id=>id?.replace('minecraft:','').replaceAll('_',' ')
+function Book({m}){
+ const k=m.knowledge
+ const [list,setList]=useState([]),[query,setQuery]=useState('')
+ if(!k||!m.use_items)return null
+ const recipes=list.filter(r=>[r.out.id,...r.ingredients.flat()].some(id=>itemName(id).includes(query.toLowerCase().replaceAll('_',' '))))
+ const recipe=r=><p key={r.id}><b>{itemName(r.out.id)} × {r.out.count}</b> · {r.table?'제작대 필요':'2×2 가능'} · {r.width?r.width+'칸 너비':'자유 배치'} {r.ready===true?' · 제작 가능':r.ready===false?' · 조건 미충족':''}<br/><small>{r.ingredients.map(a=>a.map(itemName).join('/')||'빈칸').join(' · ')}</small></p>
+ const t=k.target
+ return <article style={{overflowWrap:'anywhere'}}><h3>아이템과 제작 <small>{k.grid}×{k.grid} · 제작 가능 {k.ready} / {k.catalog}</small></h3>
+ <div className="actions">{['일반','설치','사용','손에 들기','제작'].map((v,i)=><span key={v}>{v} {fmt(m.option_probs[i]*100)}%</span>)}</div>
+ <p>선택한 행동　{m.operation} {({rejected:'거절',equipped:'선택 완료',requested:'제작 요청',collected:'결과 회수'})[k.result]}</p>
+ <p>손에 든 아이템　{itemName(k.hand?.id)||'빈손'}　{t?.speed!=null&&`대상 경도 ${t.hardness} · 채굴 속도 ${fmt(t.speed)} · 도구 ${t.suitable?'적합':'부적합'}`}</p>
+ {Object.entries(k.inventory).map(([i,a])=><p key={i}>{+i+1}번　{itemName(a.id)} × {a.count} <small>{[a.food>0&&'허기 회복 '+a.food,a.tool,a.max>0&&'내구도 '+a.remaining+'/'+a.max,a.place&&'설치 가능 · 경도 '+a.hardness,a.fuel>0&&'연료 '+a.fuel+'틱'].filter(Boolean).join(' · ')}</small></p>)}
+ <details><summary>재료가 충분한 제작법 {k.recipes.length}개</summary>{k.recipes.map(recipe)}</details>
+ <details onToggle={async e=>{if(e.currentTarget.open)setList(await (await fetch('/recipes')).json())}}>
+ <summary>전체 제작법 검색</summary><input placeholder="영문 아이템 또는 재료" value={query} onChange={e=>setQuery(e.target.value)}/> {recipes.length}개
+ <div style={{maxHeight:320,overflow:'auto'}}>{recipes.map(recipe)}</div></details></article>
+}
+
 function App(){
  const [s,set]=useState(null),[error,fail]=useState(''),[offline,net]=useState(false)
  const [limit,steps]=useState(0),[file,choose]=useState(''),[reports,report]=useState([])
@@ -62,17 +81,18 @@ function App(){
  <section className="grid">
  <article className="visual"><h3>실험 월드 <small>144 × 81 · 틱 {fmt(m.tick,0)}</small></h3>
  <div className="screen">{m.tick!=null?<img src={src+'game'+stamp}/>:<div>실험 월드에서 학습 또는 평가를 시작하세요</div>}</div>
- <div className="actions">{m.action?.map((v,i)=><span key={i}>{s.labels[i][v]}</span>)}</div></article>
+ <div className="actions">{m.use_items&&m.operation!=='일반 조작'?<span>{m.operation}</span>:m.action?.map((v,i)=><span key={i}>{s.labels[i][v]}</span>)}</div></article>
  <article><h3>에이전트 상태 <small>{s.training.device.toUpperCase()} · {s.training.memory?'CNN + LSTM':'CNN'}</small></h3>
  <div className="stats">{[
  ['누적 스텝',fmt(m.steps,0)],['실행 시간',clock(m.seconds)],['사망',fmt(m.deaths,0)],['현재 생존',clock(m.life)],
  ['평균 생존',m.deaths?clock(m.average):'—'],['최장 생존',m.deaths?clock(m.best):'—'],['이동 거리',fmt(m.distance)+' m'],['방문 면적',fmt(m.area,0)+' m²'],
  ['반복 비율',fmt(100*m.repeat)+'%'],['정지 시간',fmt(m.idle)+' s'],['초당 스텝',fmt(m.fps)],['학습 갱신',fmt(m.updates,0)]
  ].map(([label,value])=><Metric key={label} {...{label,value}}/>)}</div>
- <div className="inputs">{m.tick!=null&&<img src={src+'input'+stamp}/>}<div>{m.baseline?'C 평가':'D 방식'} · RGB 96 × 96<br/><small>화면 · 이전 행동 · 신체 감각 6개</small></div></div>
+ <div className="inputs">{m.tick!=null&&<img src={src+'input'+stamp}/>}<div>{m.baseline?'C 평가':m.use_items?'E 방식':'D 방식'} · RGB 96 × 96<br/><small>화면 · 이전 행동 · 신체 감각 6개</small></div></div>
  </article>
  </section>
- <article><h3>{m.baseline?'C 방식 기준선':m.level!=null?'Lv.'+m.level+' · '+m.level_name:'D 방식 · 단계별 학습'}<small>{!m.baseline&&m.promotion} · 단계 내 {fmt(m.level_steps,0)}스텝</small></h3>
+ <Book m={m}/>
+ <article><h3>{m.baseline?'C 방식 기준선':m.level!=null?'Lv.'+m.level+' · '+m.level_name:'E 방식 · 단계별 학습'}<small>{!m.baseline&&m.promotion} · 단계 내 {fmt(m.level_steps,0)}스텝</small></h3>
  <div className="stats">
  <Metric label="성장 보상" value={fmt(m.growth,3)}/><Metric label="반복 비용" value={fmt(m.penalty,3)}/>
  <Metric label="발견한 지역" value={fmt(m.regions,0)}/>

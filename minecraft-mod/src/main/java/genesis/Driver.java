@@ -21,12 +21,16 @@ public final class Driver implements Bridge.Controller {
     private Bridge.Action action;
     private ClientWorld world;
     private int remaining;
+    private boolean firstActionTick;
     private boolean held;
     private boolean applied;
     private long deadline;
     private boolean respawning;
     private HandledScreen<?> inventory;
     private int cursorX, cursorY;
+    private Knowledge knowledge;
+    private ClientWorld knowledgeWorld;
+    private boolean sendCatalog;
 
     Driver(MinecraftClient client) {
         this.client = client;
@@ -57,6 +61,10 @@ public final class Driver implements Bridge.Controller {
             deadline = expires;
             action = next;
             remaining = next.ticks();
+            firstActionTick = true;
+            var heldStack = client.player.getMainHandStack();
+            if (next.operation() == 2 && heldStack.contains(net.minecraft.component.DataComponentTypes.FOOD))
+                remaining = Math.min(40, heldStack.getMaxUseTime(client.player) + 1);
             world = client.world;
         });
         return result;
@@ -161,10 +169,29 @@ public final class Driver implements Bridge.Controller {
             if (held) keys(0);
             return;
         }
-        if (remaining == action.ticks()) controls();
-        if (client.currentScreen == null && action.command() != 1)
+        if (action.operation() >= 0 && firstActionTick) {
+            firstActionTick = false;
+            if (knowledge == null || knowledgeWorld != world) {
+                knowledge = new Knowledge(client);
+                knowledgeWorld = world;
+                sendCatalog = true;
+            }
+            knowledge.begin(action.operation());
+        }
+        if (action.operation() > 0) {
+            if (action.operation() >= 39) knowledge.collect();
+            if (action.operation() <= 2 && client.currentScreen == null) {
+                var stack = p.getMainHandStack();
+                if (action.operation() == 2 || stack.getItem() instanceof net.minecraft.item.BlockItem)
+                    keys(64);
+            }
+        } else if (client.currentScreen == null && action.command() != 1) {
+            if (remaining == action.ticks()) controls();
             keys(action.buttons(), action.posture());
-        else if (held) keys(0);
+        } else {
+            if (remaining == action.ticks()) controls();
+            if (held) keys(0);
+        }
         applied = true;
     }
 
@@ -189,10 +216,20 @@ public final class Driver implements Bridge.Controller {
                     state.hunger() / 20f, (float)p.getAir() / Math.max(1, p.getMaxAir()),
                     p.hurtTime > 0 ? 1f : 0f, p.isOnGround() ? 1f : 0f,
                     (float)(p.isOnGround() ? p.getVelocity().horizontalLength() : p.getVelocity().length()));
+            byte[] details = null;
+            if (action.operation() >= 0) {
+                if (knowledge == null || knowledgeWorld != world) {
+                    knowledge = new Knowledge(client);
+                    knowledgeWorld = world;
+                    sendCatalog = true;
+                }
+                details = knowledge.snapshot(action.catalog() || sendCatalog);
+                sendCatalog = false;
+            }
             finish(new Bridge.Frame(state, resize(full, 96, 96), resize(full, 144, 81), body,
                     GrowthEvents.drain(inventory != null && inventory == client.currentScreen,
                             client.world.isNight(),
-                            p.getMainHandStack().contains(net.minecraft.component.DataComponentTypes.TOOL))));
+                            p.getMainHandStack().contains(net.minecraft.component.DataComponentTypes.TOOL)), details));
             lab.checkRespawn(client);
             if (state.dead() && !client.world.getLevelProperties().isHardcore()) {
                 respawning = true;

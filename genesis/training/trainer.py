@@ -18,6 +18,7 @@ from . import checkpoint
 from .ppo import Agent
 from .power import SleepGuard
 from .growth import Growth, LEVELS, outcomes
+from genesis.environment.knowledge import label
 
 
 def png(rgb, size):
@@ -40,6 +41,7 @@ class Manager:
         self.mode = ""
         self.error = ""
         self.metrics = {}
+        self.catalog = []
         self.history = deque(maxlen=240)
         self.frames = {}
         self.stop = threading.Event()
@@ -129,13 +131,16 @@ class Manager:
             stats = initial()
             source = self.selected if self.mode != "random" else ""
             baseline = False
+            use_items = True
             evaluation_level = 7
             if source:
                 payload = checkpoint.load(self.folder, source)
                 if params["memory"] != payload["config"]["training"]["memory"]:
                     raise ValueError("체크포인트와 기억 설정이 다릅니다")
                 from_c = payload["version"] == "0.8.0"
-                agent.restore(payload["model"], legacy=payload["version"] == "0.7.0", from_c=from_c)
+                agent.restore(payload["model"], legacy=payload["version"] == "0.7.0", from_c=from_c,
+                              from_d=payload["version"] == "0.9.0")
+                use_items = train or payload["version"] == checkpoint.VERSION
                 baseline = from_c and not train
                 evaluation_level = payload["stats"].get("growth", {}).get("level", 7)
                 if train:
@@ -193,7 +198,9 @@ class Manager:
                 before = env.state
                 if self.mode == "amnesia":
                     agent.hidden = None
-                action, probabilities = agent.act(obs, self.mode, growth.data["level"], before.gui, baseline)
+                action, probabilities = agent.act(obs, self.mode, growth.data["level"], before.gui,
+                                                   baseline, use_items)
+                choice = label(int(action[9]), getattr(env.game, "knowledge", {}))
                 if self.stop.is_set():
                     break
                 obs, reward, done, _, _ = env.step(action)
@@ -201,7 +208,7 @@ class Manager:
                     break
                 progress = growth.step(before, env.state, action)
                 extra = progress["growth"] + progress["penalty"]
-                eligible = not (before.gui or env.state.gui or action[7] != 0)
+                eligible = not (before.gui or env.state.gui or action[7] != 0 or action[9] != 0)
                 bonus = agent.record(obs, reward + extra, done, train,
                                      outcomes(before, env.state), eligible)
                 count += 1
@@ -223,11 +230,14 @@ class Manager:
                     self.history.append({**point, "area":info["area"], "life":info["life"],
                                          "growth":progress["growth"], "penalty":progress["penalty"],
                                          "distance":info["distance"], "repeat":info["repeat"]})
+                    self.catalog = env.book.catalog or []
                     self.metrics = dict(**point, **info, **losses, steps=stats["steps"],
                         level_name=LEVELS[progress["level"]], recent=growth.data["recent"],
                         promotion=growth.data["reason"], baseline=baseline,
                         seconds=stats["seconds"], updates=stats["updates"], fps=count/elapsed,
-                        action=action.tolist(), probs=probabilities, tick=env.state.tick,
+                        action=action[:9].tolist(), probs=probabilities, tick=env.state.tick,
+                        knowledge=env.book.summary, operation=choice, option_probs=agent.option_probs,
+                        use_items=use_items,
                         body=obs["body"].tolist(), practicing=train and agent.practicing)
                 if writer:
                     for key, value in {**point, **losses, **info}.items():

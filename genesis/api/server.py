@@ -56,6 +56,11 @@ def bundle(suffix: Literal["js", "css"]):
     return FileResponse(ROOT / f"dashboard/dist/app.{suffix}")
 
 
+@app.get("/recipes")
+def recipes():
+    return manager.catalog
+
+
 @app.get("/state")
 def get_state():
     return {**manager.view(), "hardware": hardware.read()}

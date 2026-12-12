@@ -11,6 +11,7 @@ class Transition:
     image: torch.Tensor
     previous: torch.Tensor
     body: torch.Tensor
+    knowledge: torch.Tensor
     mask: torch.Tensor
     action: torch.Tensor
     logp: torch.Tensor
@@ -54,21 +55,37 @@ class Agent:
     def image(self, obs):
         return torch.as_tensor(obs["rgb"], device=self.device).permute(2, 0, 1)[None].float() / 255
 
-    def inputs(self, obs):
+    def inputs(self, obs, level=7):
+        knowledge = torch.tensor(obs["knowledge"], device=self.device)[None]
+        if level < 3:
+            knowledge[:,1:,0] = 0
+        elif level < 4:
+            knowledge[:,39:,0] = 0
         return (self.image(obs), torch.as_tensor(obs["previous"], device=self.device)[None],
-                torch.as_tensor(obs["body"], device=self.device)[None])
+                torch.as_tensor(obs["body"], device=self.device)[None], knowledge)
 
     @torch.no_grad()
-    def act(self, obs, mode, level=7, gui=False, baseline=False):
-        x, previous, body = self.inputs(obs)
+    def act(self, obs, mode, level=7, gui=False, baseline=False, use_items=True):
+        self.level = level
+        x, previous, body, knowledge = self.inputs(obs, level)
         if not self.batch:
             self.initial = self.hidden
-        heads, value, self.hidden = self.policy(x, previous, body, self.hidden)
+        if use_items and not baseline:
+            heads, value, self.hidden, choices = self.policy(
+                x, previous, body, knowledge, self.hidden, with_items=True, random=mode=="random")
+        else:
+            heads, value, self.hidden = self.policy(x, previous, body, hidden=self.hidden)
+            choices = torch.distributions.Categorical(probs=x.new_tensor([[1.]]))
         mask = torch.tensor([commands.limits(level, gui)], device=self.device)
         if not baseline:
             heads = commands.restrict(heads, mask, mode == "random")
-        action = commands.sample(heads)
-        self.current = (x, previous, body, mask, action, likelihood(heads, action), value)
+        op = choices.sample()
+        base = commands.sample(heads) if op.item() == 0 else torch.zeros_like(previous)
+        action = torch.cat([base, op[:,None]], 1)
+        logp = choices.log_prob(op) + (op == 0) * likelihood(heads, base)
+        self.option_probs = [float(choices.probs[0,i:j].sum()) for i,j in
+                             ((0,1),(1,2),(2,3),(3,39),(39,None))]
+        self.current = (x, previous, body, knowledge, mask, action, logp, value)
         return action[0].cpu().numpy(), [h.probs[0].tolist() for h in heads]
 
     @torch.no_grad()
@@ -86,28 +103,31 @@ class Agent:
     def update(self, obs):
         cfg, data = self.cfg, self.batch
         with torch.no_grad():
-            bootstrap = self.policy(*self.inputs(obs), self.hidden)[1]
+            bootstrap = self.policy(*self.inputs(obs, self.level), self.hidden)[1]
             adv = advantages(data, bootstrap, cfg["gamma"], cfg["gae"])
             returns = adv + torch.cat([t.value for t in data])
             if adv.numel() > 1:
                 adv = (adv - adv.mean()) / (adv.std(unbiased=False) + 1e-8)
-        images, previous, body, masks, actions, old, following, next_body, labels = (
+        images, previous, body, knowledge, masks, actions, old, following, next_body, labels = (
             torch.cat([getattr(t, name) for t in data])
-            for name in ("image", "previous", "body", "mask", "action", "logp", "following", "next_body", "outcomes"))
+            for name in ("image", "previous", "body", "knowledge", "mask", "action", "logp", "following", "next_body", "outcomes"))
+        actions, ops = actions[:,:9], actions[:,9]
         with torch.no_grad():
             target = torch.cat([self.rnd.target(following), next_body], 1)
         starts = [i+1 for i, t in enumerate(data[:-1]) if t.done]
         for _ in range(cfg["epochs"]):
-            heads, values, context = self.policy(images, previous, body, self.initial, starts, auxiliary=True)
+            heads, values, context, choices = self.policy(images, previous, body, knowledge, self.initial,
+                                                         starts, auxiliary=True, with_items=True)
             heads = commands.restrict(heads, masks)
             predicted = self.policy.rules(torch.cat([context, encode(actions)], 1))
             rules = torch.nn.functional.binary_cross_entropy_with_logits(predicted, labels)
             forward, inverse = self.policy.control_loss(context, actions, target)
-            ratio = (likelihood(heads, actions) - old).exp()
+            logp = choices.log_prob(ops) + (ops == 0) * likelihood(heads, actions)
+            ratio = (logp - old).exp()
             clipped = ratio.clamp(1-cfg["clip"], 1+cfg["clip"])
             policy = -torch.minimum(adv * ratio, adv * clipped).mean()
             value = (values - returns).square().mean()
-            entropy = commands.entropy(heads).mean()
+            entropy = (choices.entropy() + choices.probs[:,0] * commands.entropy(heads)).mean()
             loss = forward + inverse + rules
             if not self.practicing:
                 loss = policy + 0.5 * value - cfg["entropy"] * entropy + cfg["dynamics_weight"] * loss
@@ -130,16 +150,17 @@ class Agent:
         result["control_steps"] = self.control_steps
         return result
 
-    def restore(self, state, legacy=False, from_c=False):
+    def restore(self, state, legacy=False, from_c=False, from_d=False):
         self.hidden = self.initial = None
         self.batch.clear()
-        if legacy or from_c:
+        if legacy or from_c or from_d:
             old = state["policy"]
             merged = self.policy.state_dict()
             required = {k for k in merged if k.split(".")[0] in
                         ("vision", "memory", "project", "actor", "critic")}
-            if from_c:
-                required = {k for k in merged if not k.startswith("rules.")}
+            if from_c or from_d:
+                required = {k for k in merged if not k.startswith("items.")
+                            and not (from_c and k.startswith("rules."))}
             if set(old) != required:
                 raise ValueError("기존 정책의 구조가 다릅니다")
             merged.update(old)

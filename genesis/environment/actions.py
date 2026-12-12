@@ -23,6 +23,7 @@ class Action:
     ticks: int = 4
     posture: int = 0
     command: int = 0
+    operation: int = 0
 
     def values(self):
         return int(self.buttons), self.yaw, self.pitch, self.ticks, self.posture, self.command
