@@ -1,0 +1,10 @@
+.venv/
+.tools/
+.gradle/
+build/
+run/
+__pycache__/
+*.log
+logs/
+checkpoints/
+recordings/
