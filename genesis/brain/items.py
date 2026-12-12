@@ -28,7 +28,7 @@ class ItemPolicy(nn.Module):
         combined = torch.cat([keys[:,0], pool(owned), pool(possible), pool(partial)], 1)
         return self.context(combined), keys
 
-    def choices(self, x, keys, allowed, random=False):
+    def choices(self, x, keys, allowed, random=False, preference=None):
         scores = (keys * self.query(x)[:,None]).sum(-1) / 32**.5
         gates = self.gate(x)
         if random:
@@ -41,4 +41,7 @@ class ItemPolicy(nn.Module):
             valid = allowed[:,start:end]
             cond = scores[:,start:end].masked_fill(~valid,-1e9).log_softmax(1)
             parts.append((cond + gates[:,index,None]).masked_fill(~valid,-1e9))
-        return Categorical(logits=torch.cat(parts,1))
+        logits = torch.cat(parts,1)
+        if not random and preference is not None:
+            logits = logits + preference * 6
+        return Categorical(logits=logits)

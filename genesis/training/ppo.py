@@ -77,6 +77,8 @@ class Agent:
             heads, value, self.hidden = self.policy(x, previous, body, hidden=self.hidden)
             choices = torch.distributions.Categorical(probs=x.new_tensor([[1.]]))
         mask = torch.tensor([commands.limits(level, gui)], device=self.device)
+        if use_items and not baseline and mode != "random" and not gui and obs["knowledge"][2,50]:
+            mask[:,sum(commands.DIMS[:7])+3:sum(commands.DIMS[:8])] &= knowledge[:,3:12,0].bool()
         if not baseline:
             heads = commands.restrict(heads, mask, mode == "random")
         op = choices.sample()

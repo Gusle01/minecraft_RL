@@ -132,6 +132,7 @@ class Manager:
             source = self.selected if self.mode != "random" else ""
             baseline = False
             use_items = True
+            guided = self.mode != "random"
             evaluation_level = 7
             if source:
                 payload = checkpoint.load(self.folder, source)
@@ -140,7 +141,8 @@ class Manager:
                 from_c = payload["version"] == "0.8.0"
                 agent.restore(payload["model"], legacy=payload["version"] == "0.7.0", from_c=from_c,
                               from_d=payload["version"] == "0.9.0")
-                use_items = train or payload["version"] == checkpoint.VERSION
+                guided = train or payload["version"] == checkpoint.VERSION
+                use_items = guided or payload["version"] == "0.10.0"
                 baseline = from_c and not train
                 evaluation_level = payload["stats"].get("growth", {}).get("level", 7)
                 if train:
@@ -153,6 +155,7 @@ class Manager:
             if not train:
                 growth.data["level"] = evaluation_level
             env = self.factory(cfg, self.root)
+            env.guided = guided
             if train:
                 writer = SummaryWriter(str(self.root / "logs/tensorboard" / str(time.time_ns())))
             obs, _ = env.reset(seed=seed)
@@ -200,6 +203,7 @@ class Manager:
                     agent.hidden = None
                 action, probabilities = agent.act(obs, self.mode, growth.data["level"], before.gui,
                                                    baseline, use_items)
+                recommendation = env.guide.summary
                 choice = label(int(action[9]), getattr(env.game, "knowledge", {}))
                 if self.stop.is_set():
                     break
@@ -237,7 +241,7 @@ class Manager:
                         seconds=stats["seconds"], updates=stats["updates"], fps=count/elapsed,
                         action=action[:9].tolist(), probs=probabilities, tick=env.state.tick,
                         knowledge=env.book.summary, operation=choice, option_probs=agent.option_probs,
-                        use_items=use_items,
+                        use_items=use_items, guide=recommendation,
                         body=obs["body"].tolist(), practicing=train and agent.practicing)
                 if writer:
                     for key, value in {**point, **losses, **info}.items():

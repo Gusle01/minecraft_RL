@@ -63,9 +63,11 @@ class Policy(nn.Module):
                 offset = end
             x = torch.cat(chunks)
         logits = torch.cat([self.actor(x), self.controls(x)], 1)
+        if knowledge is not None and not random:
+            logits = logits + 6 * knowledge[:,1:3,32:51].flatten(1)[:,:sum(DIMS)]
         heads = [Categorical(logits=z) for z in logits.split(DIMS, -1)]
         if with_items:
-            choices = self.items.choices(x, keys, knowledge[:,:,0].bool(), random)
+            choices = self.items.choices(x, keys, knowledge[:,:,0].bool(), random, knowledge[:,:,51])
             return heads, self.critic(x).flatten(), x if auxiliary else hidden, choices
         if auxiliary:
             return heads, self.critic(x).flatten(), x

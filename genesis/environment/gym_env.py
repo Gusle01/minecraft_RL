@@ -2,6 +2,7 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 from .actions import Action
+from .guide import Guide
 from .minecraft import Minecraft
 from .knowledge import Knowledge, OPTIONS, WIDTH
 
@@ -45,6 +46,7 @@ class SurvivalEnv(gym.Env):
         self.config = config
         self.game = transport or Minecraft(config, root)
         self.book = Knowledge()
+        self.guided = False
         self.action_space = spaces.MultiDiscrete((*DIMS, OPTIONS))
         self.observation_space = spaces.Dict({
             "body": spaces.Box(0., 1., (6,), np.float32),
@@ -56,6 +58,7 @@ class SurvivalEnv(gym.Env):
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
+        self.guide = Guide()
         if not self.connected:
             self.game.__enter__()
             self.connected = True
@@ -63,11 +66,15 @@ class SurvivalEnv(gym.Env):
             frame, state, self.wide, body = self.game.step(Action(ticks=1), preview=True)
             if not state.reward.dead:
                 self.state = state
-                return observe(frame, [0]*len(DIMS), body, self.features()), {}
+                return observe(frame, [0]*len(DIMS), body, self.features(body)), {}
         raise RuntimeError("부활을 확인하지 못했습니다")
 
-    def features(self, previous=0):
+    def features(self, body, action=None):
+        previous = 0 if action is None else int(action[9])
         rows = self.book.build(getattr(self.game, "knowledge", {}), self.state.gui, previous)
+        if self.guided:
+            self.guide.plan(rows, getattr(self.game,"knowledge",{}), body, self.state.night,
+                            self.state.gui, action)
         self.valid = rows[:,0].astype(bool)
         return rows
 
@@ -85,7 +92,7 @@ class SurvivalEnv(gym.Env):
         frame, state, self.wide, body = self.game.step(request, preview=True)
         reward = survival(self.state, state, self.config["reward"])
         self.state = state
-        return observe(frame, action, body, self.features(op)), reward, state.reward.dead, False, {}
+        return observe(frame, action, body, self.features(body, action)), reward, state.reward.dead, False, {}
 
     def close(self):
         if self.connected:

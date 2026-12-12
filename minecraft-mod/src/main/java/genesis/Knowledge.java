@@ -14,6 +14,12 @@ import net.minecraft.screen.*;
 import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.RaycastContext;
+import net.minecraft.registry.tag.FluidTags;
+import net.minecraft.entity.passive.AnimalEntity;
+import net.minecraft.entity.mob.HostileEntity;
 
 final class Knowledge {
     private static final Gson JSON = new Gson();
@@ -148,6 +154,59 @@ final class Knowledge {
         result = "collected";
     }
 
+    private String block(BlockPos pos) {
+        var state = client.world.getBlockState(pos);
+        if (state.getFluidState().isIn(FluidTags.LAVA)) return "lava";
+        if (state.getFluidState().isIn(FluidTags.WATER)) return "water";
+        return Registries.BLOCK.getId(state.getBlock()).getPath();
+    }
+
+    private Map<String,Object> scene() {
+        var p = client.player;
+        var w = client.world;
+        var eye = p.getEyePos();
+        var sights = new ArrayList<Object>();
+        for (int yaw : new int[]{0,-12,12,-24,24}) {
+            for (int pitch : new int[]{0,-12,12}) {
+                var end = eye.add(Vec3d.fromPolar(pitch, p.getYaw()+yaw).multiply(14));
+                var hit = w.raycast(new RaycastContext(eye,end,RaycastContext.ShapeType.OUTLINE,
+                        RaycastContext.FluidHandling.ANY,p));
+                if (hit.getType() == HitResult.Type.BLOCK)
+                    sights.add(Map.of("id",block(hit.getBlockPos()), "yaw",yaw, "pitch",pitch,
+                            "distance",eye.distanceTo(hit.getPos())));
+            }
+        }
+        var ahead = BlockPos.ofFloored(p.getPos().add(Vec3d.fromPolar(0,p.getYaw()).multiply(1.1)));
+        boolean drop = true;
+        for (int i=1; i<=4; i++) {
+            var pos = ahead.down(i);
+            if (!w.getBlockState(pos).getCollisionShape(w,pos).isEmpty()) drop = false;
+        }
+        var mobs = new ArrayList<String>();
+        for (var e : w.getOtherEntities(p,p.getBoundingBox().expand(12))) {
+            if (!(e instanceof AnimalEntity || e instanceof HostileEntity)
+                    || p.squaredDistanceTo(e)>144 || !p.canSee(e)
+                    || p.getRotationVec(1).dotProduct(e.getPos().subtract(p.getPos()).normalize()) < .65) continue;
+            mobs.add((e instanceof HostileEntity ? "hostile/" : "animal/")
+                    + Registries.ENTITY_TYPE.getId(e.getType()).getPath());
+        }
+        var view = new LinkedHashMap<String,Object>();
+        view.put("mobs",mobs);
+        view.put("sights",sights);
+        view.put("pitch",p.getPitch());
+        view.put("ahead",block(ahead));
+        view.put("floor",block(ahead.down()));
+        view.put("drop",drop);
+        view.put("wall",!w.getBlockState(ahead).getCollisionShape(w,ahead).isEmpty());
+        view.put("headroom",w.getBlockState(ahead.up()).getCollisionShape(w,ahead.up()).isEmpty()
+                && w.getBlockState(ahead.up(2)).getCollisionShape(w,ahead.up(2)).isEmpty());
+        view.put("light",w.getLightLevel(p.getBlockPos()));
+        view.put("burning",p.isOnFire());
+        view.put("water",p.isSubmergedInWater());
+        view.put("entity",client.targetedEntity != null);
+        return view;
+    }
+
     byte[] snapshot(boolean first) {
         var p = client.player;
         var inv = p.getInventory();
@@ -182,9 +241,10 @@ final class Knowledge {
         data.put("materials", available);
         data.put("ready", ready);
         data.put("result", result);
+        data.put("scene",scene());
         if (client.crosshairTarget instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
             var state = client.world.getBlockState(hit.getBlockPos());
-            data.put("target", Map.of("hardness",state.getHardness(client.world,hit.getBlockPos()),
+            data.put("target", Map.of("id",block(hit.getBlockPos()),"hardness",state.getHardness(client.world,hit.getBlockPos()),
                     "speed",p.getMainHandStack().getMiningSpeedMultiplier(state),
                     "suitable",p.canHarvest(state)));
         }

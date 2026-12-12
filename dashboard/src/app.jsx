@@ -88,11 +88,17 @@ function App(){
  ['평균 생존',m.deaths?clock(m.average):'—'],['최장 생존',m.deaths?clock(m.best):'—'],['이동 거리',fmt(m.distance)+' m'],['방문 면적',fmt(m.area,0)+' m²'],
  ['반복 비율',fmt(100*m.repeat)+'%'],['정지 시간',fmt(m.idle)+' s'],['초당 스텝',fmt(m.fps)],['학습 갱신',fmt(m.updates,0)]
  ].map(([label,value])=><Metric key={label} {...{label,value}}/>)}</div>
- <div className="inputs">{m.tick!=null&&<img src={src+'input'+stamp}/>}<div>{m.baseline?'C 평가':m.use_items?'E 방식':'D 방식'} · RGB 96 × 96<br/><small>화면 · 이전 행동 · 신체 감각 6개</small></div></div>
+ <div className="inputs">{m.tick!=null&&<img src={src+'input'+stamp}/>}<div>{m.baseline?'C 평가':m.guide?.goal?'F 방식':m.use_items?'E 방식':'D 방식'} · RGB 96 × 96<br/><small>화면 · 이전 행동 · 신체 감각 6개</small></div></div>
  </article>
  </section>
+ {m.guide?.goal&&<article id="guide"><h3>단기 목표　{m.guide.goal}<small>{m.guide.age}스텝 유지 · 경로 재설정 {m.guide.resets}회</small></h3>
+ <p>추천 행동　{m.guide.hint}　·　진전 대기 {m.guide.stale}스텝</p>
+ <div className="actions"><span>{m.guide.night?'밤':'낮'} · 밝기 {m.guide.light}</span>
+ <span>조준　{itemName(m.guide.block)||'없음'}</span>
+ <span>전방　{itemName(m.guide.ahead)} {m.guide.danger?'위험':m.guide.wall?'장애물':''}</span>
+ {m.guide.water&&<span>물속</span>}{m.guide.mobs.map((v,i)=><span key={i}>{v.replace('hostile/','적대적 · ').replace('animal/','동물 · ')}</span>)}</div></article>}
  <Book m={m}/>
- <article><h3>{m.baseline?'C 방식 기준선':m.level!=null?'Lv.'+m.level+' · '+m.level_name:'E 방식 · 단계별 학습'}<small>{!m.baseline&&m.promotion} · 단계 내 {fmt(m.level_steps,0)}스텝</small></h3>
+ <article><h3>{m.baseline?'C 방식 기준선':m.level!=null?'Lv.'+m.level+' · '+m.level_name:'F 방식 · 단계별 학습'}<small>{!m.baseline&&m.promotion} · 단계 내 {fmt(m.level_steps,0)}스텝</small></h3>
  <div className="stats">
  <Metric label="성장 보상" value={fmt(m.growth,3)}/><Metric label="반복 비용" value={fmt(m.penalty,3)}/>
  <Metric label="발견한 지역" value={fmt(m.regions,0)}/>

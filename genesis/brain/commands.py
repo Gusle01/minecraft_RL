@@ -30,8 +30,8 @@ def restrict(heads, masks, random=False):
                 bias = z.new_tensor([0., -3.5, -4.5, -3.])
                 category = category + bias
                 category[:, 1] += (~masks[:, 1]).float() * 2.5
-            category = category.masked_fill(~mask[:, :4], -1e9)
-            slot_logp = slots.log_softmax(-1)
+            category = category.masked_fill(~torch.cat([mask[:,:3], mask[:,3:].any(1,keepdim=True)],1), -1e9)
+            slot_logp = slots.masked_fill(~mask[:,3:],-1e9).log_softmax(-1)
             z = torch.cat([category[:, :3], category[:, 3:] + slot_logp], 1)
         result.append(Categorical(logits=z.masked_fill(~mask, -1e9)))
     return result
