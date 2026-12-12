@@ -16,6 +16,7 @@ from genesis.environment.gym_env import SurvivalEnv, LABELS
 from genesis.monitoring.statistics import Tracker, initial
 from . import checkpoint
 from .ppo import Agent
+from .power import SleepGuard
 
 
 def png(rgb, size):
@@ -44,6 +45,7 @@ class Manager:
         self.pause = threading.Event()
         self.emergency = threading.Event()
         self.manual = threading.Event()
+        self.power = SleepGuard()
         if self.selected:
             try:
                 self.command("load", self.selected)
@@ -56,6 +58,7 @@ class Manager:
     def view(self):
         with self.lock:
             return dict(status=self.status, active=self.active(), mode=self.mode,
+                        sleep_guard=self.power.status,
                         error=self.error, metrics=dict(self.metrics), history=list(self.history),
                         labels=LABELS, selected=self.selected, files=checkpoint.catalog(self.folder),
                         training=self.config["training"].copy(), saving=self.manual.is_set())
@@ -109,6 +112,8 @@ class Manager:
             cfg = deepcopy(self.config)
             params = cfg["training"]
             train = self.mode == "train"
+            if train:
+                self.power.set_active(True)
             seed = params["seed"]
             torch.set_num_threads(4)
             random.seed(seed)
@@ -153,6 +158,8 @@ class Manager:
                             with self.lock:
                                 self.metrics.update(losses, updates=stats["updates"])
                         env.close()
+                        if train:
+                            self.power.set_active(False)
                         agent.hidden = None
                         paused = True
                         self.status = "일시정지"
@@ -161,6 +168,8 @@ class Manager:
                     self.stop.wait(0.1)
                     continue
                 if paused:
+                    if train:
+                        self.power.set_active(True)
                     obs, _ = env.reset()
                     paused = False
                     self.status = "실행 중"
@@ -223,6 +232,7 @@ class Manager:
             self.status = "오류"
             self.error = str(exc)
         finally:
+            self.power.set_active(False)
             if env:
                 env.close()
             if writer:

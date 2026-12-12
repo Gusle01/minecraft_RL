@@ -44,6 +44,8 @@ function App(){
  const src='/frame/',stamp='?s='+m.tick+'-'+m.steps
  return <main>
  <header><div className="brand"><i/> GENESIS <small> / 자율 학습 관제실</small></div>
+ {!offline&&<span className={s.sleep_guard==='on'?'active':s.sleep_guard==='failed'?'error':''}>
+ 자동 절전 방지 · {({on:'켜짐',off:'해제',failed:'요청 실패',unsupported:'지원되지 않음'})[s.sleep_guard]||'확인 중'}</span>}
  <span className={busy?'active':''}>● {offline?'연결 끊김':(names[s.mode]||'')+' '+s.status}</span></header>
  {(error||s.error)&&<p className="error">{error||s.error}</p>}
  <div className="bar">

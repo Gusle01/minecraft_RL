@@ -1,5 +1,7 @@
 # 초기 결정과 타당성
 
+Windows 전원 계획은 변경하지 않는다. [Microsoft 실행 상태 API](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setthreadexecutionstate)를 학습 스레드에서 호출한다. ES_CONTINUOUS와 ES_SYSTEM_REQUIRED를 함께 설정하고 일시정지 또는 작업 종료 시 같은 스레드에서 ES_CONTINUOUS만 전달한다. API 실패는 화면과 로그에 표시하고 학습은 유지한다.
+
 ## 0.8.0 사용자 승인 C 방식
 
 화면 전용 원칙을 수정해 신체 감각 여섯 가지를 허용했다. 체력·허기·산소 고갈, 공중 속력의 제곱과 피격 시 체력 부족 정도는 이 감각들로 계산한 보조 특징이다. 공중 속력은 낙하 피해의 정확한 예측값이 아니다. 체력 소진에 따른 사망은 기존 종단과 보상으로 처리한다. 블록별 파괴 시간, 낮밤 변화와 실제 낙하 결과는 화면과 자신의 경험으로 학습해야 한다. 시계나 블록, 레시피, 주변 개체 정보를 넣지 않는다.
