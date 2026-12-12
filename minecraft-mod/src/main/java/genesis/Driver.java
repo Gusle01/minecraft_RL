@@ -122,25 +122,13 @@ public final class Driver implements Bridge.Controller {
             finish(null);
             return;
         }
-        try (var full = ScreenshotRecorder.takeScreenshot(client.getFramebuffer());
-             var small = new NativeImage(96, 96, false)) {
-            full.resizeSubRectTo(0, 0, full.getWidth(), full.getHeight(), small);
-            byte[] rgb = new byte[96 * 96 * 3];
-            int i = 0;
-            for (int y = 0; y < 96; y++) {
-                for (int x = 0; x < 96; x++) {
-                    int color = small.getColor(x, y);
-                    rgb[i++] = (byte) color;
-                    rgb[i++] = (byte) (color >>> 8);
-                    rgb[i++] = (byte) (color >>> 16);
-                }
-            }
+        try (var full = ScreenshotRecorder.takeScreenshot(client.getFramebuffer())) {
             var state = snapshot();
             if (state == null) {
                 finish(null);
                 return;
             }
-            finish(new Bridge.Frame(state, rgb));
+            finish(new Bridge.Frame(state, resize(full, 96, 96), resize(full, 144, 81)));
             lab.checkRespawn(client);
             if (state.dead() && !client.world.getLevelProperties().isHardcore()) {
                 respawning = true;
@@ -150,6 +138,23 @@ public final class Driver implements Bridge.Controller {
         } catch (RuntimeException error) {
             finish(null);
             System.err.println("Genesis 화면 캡처 실패 " + error);
+        }
+    }
+
+    private static byte[] resize(NativeImage full, int width, int height) {
+        try (var small = new NativeImage(width, height, false)) {
+            full.resizeSubRectTo(0, 0, full.getWidth(), full.getHeight(), small);
+            byte[] pixels = new byte[width * height * 3];
+            int i = 0;
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    int color = small.getColor(x, y);
+                    pixels[i++] = (byte) color;
+                    pixels[i++] = (byte) (color >>> 8);
+                    pixels[i++] = (byte) (color >>> 16);
+                }
+            }
+            return pixels;
         }
     }
 }

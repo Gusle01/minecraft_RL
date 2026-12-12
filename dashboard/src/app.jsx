@@ -1,0 +1,104 @@
+import React,{useState,useEffect} from 'react'
+import {createRoot} from 'react-dom/client'
+import './style.css'
+
+const fmt=(n,d=1)=>Number.isFinite(n)?n.toLocaleString('ko-KR',{maximumFractionDigits:d}):'—'
+const clock=n=>n==null?'—':[Math.floor(n/3600),Math.floor(n/60)%60,Math.floor(n%60)].map(v=>String(v).padStart(2,'0')).join(':')
+const names={train:'학습',evaluate:'평가',random:'무작위',amnesia:'기억 초기화 평가'}
+function Metric({label,value}) {
+ return <div className="metric"><small>{label}</small><strong>{value}</strong></div>
+}
+function Graph({data,field,title,color}){
+ const values=data.map(p=>p[field]), low=Math.min(0,...values), high=Math.max(0.00001,...values)
+ const points=values.map((v,i)=>[i*350/Math.max(1,values.length-1),5+70*(high-v)/(high-low)].join(',')).join(' ')
+ return <article><h3>{title}<b style={{color}}>{fmt(values.at(-1),5)}</b></h3>
+ <svg viewBox="0 0 350 80" preserveAspectRatio="none" aria-label={title}>
+ {[5,40,75].map(y=><path key={y} d={'M0 '+y+'H350'} stroke="#2c3938"/>)}
+ <polyline points={points} stroke={color} strokeWidth="2" fill="none"/></svg>
+ <small>{data.length?'스텝 '+data[0].step+' – '+data.at(-1).step:'관측 대기 중'}</small></article>
+}
+const params={learning_rate:'학습률',curiosity:'호기심 가중치',entropy:'엔트로피 계수',rollout:'업데이트 간격',save_every:'저장 간격',keep:'보관 개수'}
+function App(){
+ const [s,set]=useState(null),[error,fail]=useState(''),[offline,net]=useState(false)
+ const [limit,steps]=useState(0),[file,choose]=useState(''),[reports,report]=useState([])
+ useEffect(()=>{
+  let alive=true,timer
+  async function poll(){
+   try{let next=await (await fetch('/state')).json();if(alive){set(next);net(false)}}
+   catch{net(true)}
+   if(alive)timer=setTimeout(poll,300)
+  }
+  poll();return ()=>{alive=false;clearTimeout(timer)}
+ },[])
+ useEffect(()=>{if(s&&!s.active)fetch('/reports').then(r=>r.json()).then(report).catch(()=>{})},[s?.active])
+ async function send(op,extra={}){
+  fail('')
+  try{
+   const r=await fetch('/command',{method:'POST',headers:{'Content-Type':'application/json','X-Genesis':'local'},
+    body:JSON.stringify({op,limit,...extra})})
+   if(!r.ok){let e=await r.json();fail(typeof e.detail==='string'?e.detail:'입력값 범위를 확인하세요')}
+  }catch{fail('제어 서버 연결 실패')}
+ }
+ if(!s)return <main>관제 서버 연결 중…</main>
+ const m=s.metrics,h=s.hardware,busy=s.active,paused=s.status==='일시정지'
+ const src='/frame/',stamp='?s='+m.tick+'-'+m.steps
+ return <main>
+ <header><div className="brand"><i/> GENESIS <small> / 자율 학습 관제실</small></div>
+ <span className={busy?'active':''}>● {offline?'연결 끊김':(names[s.mode]||'')+' '+s.status}</span></header>
+ {(error||s.error)&&<p className="error">{error||s.error}</p>}
+ <div className="bar">
+ <button className="primary" disabled={busy} onClick={()=>send('train')}>▶ 학습 시작</button>
+ <button disabled={!busy} onClick={()=>send(paused?'resume':'pause')}>{paused?'재개':'일시정지'}</button>
+ <button disabled={!busy||s.mode!=='train'} onClick={()=>send('save')}>{s.saving?'저장 대기':'저장'}</button>
+ <button disabled={!busy} onClick={()=>send('stop')}>종료</button>
+ <button disabled={busy} onClick={()=>send('evaluate')}>모델 평가</button>
+ <button disabled={busy} onClick={()=>send('amnesia')}>기억 초기화 평가</button>
+ <button disabled={busy} onClick={()=>send('random')}>무작위</button>
+ <label>스텝 한도 <input type="number" min="0" value={limit} disabled={busy} onChange={e=>steps(+e.target.value)}/></label>
+ <button className="danger" disabled={!busy} onClick={()=>send('emergency')}>■ 긴급 정지</button>
+ </div>
+ <section className="grid">
+ <article className="visual"><h3>실험 월드 <small>144 × 81 · 틱 {fmt(m.tick,0)}</small></h3>
+ <div className="screen">{m.tick!=null?<img src={src+'game'+stamp}/>:<div>실험 월드에서 학습 또는 평가를 시작하세요</div>}</div>
+ <div className="actions">{m.action?.map((v,i)=><span key={i}>{s.labels[i][v]}</span>)}</div></article>
+ <article><h3>에이전트 상태 <small>{s.training.device.toUpperCase()} · {s.training.memory?'CNN + LSTM':'CNN'}</small></h3>
+ <div className="stats">{[
+ ['누적 스텝',fmt(m.steps,0)],['실행 시간',clock(m.seconds)],['사망',fmt(m.deaths,0)],['현재 생존',clock(m.life)],
+ ['평균 생존',m.deaths?clock(m.average):'—'],['최장 생존',m.deaths?clock(m.best):'—'],['이동 거리',fmt(m.distance)+' m'],['방문 면적',fmt(m.area,0)+' m²'],
+ ['반복 비율',fmt(100*m.repeat)+'%'],['정지 시간',fmt(m.idle)+' s'],['초당 스텝',fmt(m.fps)],['학습 갱신',fmt(m.updates,0)]
+ ].map(([label,value])=><Metric key={label} {...{label,value}}/>)}</div>
+ <div className="inputs">{m.tick!=null&&<img src={src+'input'+stamp}/>}<div>정책 입력 · RGB 96 × 96<br/><small>화면과 이전 행동만 사용</small></div></div>
+ </article>
+ </section>
+ <section className="charts">{[['total','전체 보상','#87efba'],['survival','생존 보상','#87c8ff'],['curiosity','호기심 보상','#ffbd76']].map(([field,title,color])=><Graph key={field} data={s.history} {...{field,title,color}}/>)}</section>
+<section className="charts">{[['life','생존 시간 · 초','#87efba'],['area','방문 면적 · m²','#87c8ff'],['distance','이동 거리 · m','#ffbd76']].map(([field,title,color])=><Graph key={field} data={s.history} {...{field,title,color}}/>)}</section>
+<article><h3>반복 행동 분석 <small>현재 실행 구간</small></h3><div className="stats">
+{[['jump_rate','점프'],['turn_rate','이동 없는 회전'],['noop_rate','무입력'],['click_rate','클릭']].map(([key,label])=><Metric key={key} label={label} value={fmt(100*m[key])+'%'}/>)}
+<Metric label="최장 정지" value={fmt(m.longest_idle)+' s'}/><Metric label="스텝당 방문 면적" value={fmt(m.exploration_rate,3)+' m²'}/></div></article>
+ <section className="grid">
+ <article><h3>행동 선택 확률 <small>그룹별 합계 100%</small></h3>
+ {s.labels.map((group,i)=><div className="group" key={i}>{group.map((name,j)=>{
+ const p=m.probs?.[i][j]*100
+ return <div key={j} className={m.action?.[i]===j?'picked':''}>{name} <b>{fmt(p,0)}%</b>
+ <div className="track"><div style={{width:(p||0)+'%'}}/></div></div>})}</div>)}</article>
+ <article><h3>최적화 및 시스템</h3><div className="stats">
+ {Object.entries({policy:'정책 손실',value:'가치 손실',entropy:'엔트로피',rnd:'RND 손실'}).map(([k,v])=><Metric key={k} label={v} value={fmt(m[k],5)}/>)}
+ <Metric label="GPU" value={fmt(h.gpu)+'%'}/><Metric label="온도" value={fmt(h.temp)+' °C'}/>
+ <Metric label="CPU" value={fmt(h.cpu)+'%'}/><Metric label="RAM" value={fmt(h.ram)+'%'}/>
+ </div><p>VRAM <b>{fmt(h.vram,0)} / {fmt(h.capacity,0)} MiB</b></p>
+ <small>모델 평가와 무작위 실행은 학습 기록을 변경하지 않습니다. 스텝 한도 0은 수동 종료입니다. 일시정지 중에도 월드 시간은 흐릅니다.</small></article>
+ </section>
+ <article><h3>체크포인트 <small>{s.selected||'무작위 초기화'}</small></h3>
+ <div className="bar"><select disabled={busy} value={file} onChange={e=>choose(e.target.value)}>
+ <option value="">최신 체크포인트</option>{s.files.map(f=><option key={f}>{f}</option>)}</select>
+ <button disabled={busy||!s.files.length} onClick={()=>send('load',{name:file||'latest'})}>불러오기</button></div>
+ <details><summary>학습 설정</summary><form key={JSON.stringify(s.training)} onSubmit={e=>{
+ e.preventDefault();send('settings',{settings:Object.fromEntries([...new FormData(e.target)].map(([k,v])=>[k,+v]))})
+ }}>{Object.entries(params).map(([k,v])=><label key={k}>{v}<input required disabled={busy} name={k} type="number" step="any" defaultValue={s.training[k]}/></label>)}
+ <button disabled={busy}>설정 적용</button></form></details></article>
+ <article><h3>평가 기록 <small>최근 20회</small></h3>
+ <div className="table"><table><thead><tr>{['모델','스텝','사망','평균 생존','탐험 면적','거리','반복률'].map(t=><th key={t}>{t}</th>)}</tr></thead>
+ <tbody>{reports.map(({mode,source,metrics:r},i)=><tr key={i}><td>{names[mode]} {source}</td><td>{r.steps}</td><td>{r.deaths}</td><td>{r.deaths?clock(r.average):'—'}</td><td>{r.area} m²</td><td>{fmt(r.distance)} m</td><td>{fmt(100*r.repeat)}%</td></tr>)}</tbody></table></div></article>
+ </main>
+}
+createRoot(document.getElementById('root')).render(<App/>)

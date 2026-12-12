@@ -14,6 +14,12 @@ try {
     if ($LASTEXITCODE) {throw 'numpy'}
     & .\.venv\Scripts\python.exe -m pip install -r requirements.txt
     if ($LASTEXITCODE) {throw 'torch'}
+    & .\.venv\Scripts\python.exe -m pip install -r requirements-training.txt
+    if ($LASTEXITCODE) {throw 'training'}
+    npm.cmd --prefix dashboard ci --no-audit --no-fund
+    if ($LASTEXITCODE) {throw 'npm ci'}
+    npm.cmd --prefix dashboard run build
+    if ($LASTEXITCODE) {throw 'dashboard'}
     function Install-GenesisArchive($Name,$Url,$Digest) {
         $file=".tools\$Name.zip"
         if (!(Test-Path $file) -or (Get-FileHash $file).Hash -ne $Digest) {

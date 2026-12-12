@@ -1,6 +1,29 @@
 # Project Genesis
 
-Minecraft Java Edition 싱글플레이에서 화면과 이전 행동 이력으로 생존을 학습하는 로컬 연구 프로젝트다. 0.2.0은 RGB 관측, 게임 입력, 자동 부활과 무작위 행동 검사를 지원한다. 신경망 학습은 아직 시작하지 않는다.
+Minecraft Java Edition 1.21.1 싱글플레이에서 직접 플레이하며 생존을 학습하는 로컬 연구 프로젝트다. 0.7.0에서는 무작위 초기화한 CNN과 LSTM에 PPO 및 RND를 연결했다. 게임 화면과 이전 행동만 정책에 전달한다. 학습 성과는 아직 검증하지 않았다.
+
+## 관제실에서 시작하기
+
+Windows x64, Python 3.10 또는 3.11, NVIDIA 드라이버와 Node.js 및 npm이 필요하다. 검증 환경은 Python 3.10.5와 Node.js 24.11.1이다. 저장소를 복제한 뒤 프로젝트 루트에서 실행한다.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1
+```
+
+설치가 끝난 PC는 두 번째 명령만 실행한다. 기존 0.2.0 실험 클라이언트가 열려 있으면 먼저 게임 메뉴에서 정상 종료한다. start.ps1은 실험 포트를 확인해 비어 있으면 새 월드를 열고 로컬 웹 서버를 시작한다. 기존 서버가 실행 중이면 다시 띄우지 않는다. 게임 HUD가 표시된 후 [관제실](http://127.0.0.1:8765)을 연다. 서버만 실행하려면 `.\.venv\Scripts\python.exe serve.py`를 사용한다.
+
+1. 처음에는 스텝 한도에 64를 입력하고 학습 시작을 누른다. 0은 수동 종료까지 진행한다. 한도는 이번 실행 구간에만 적용된다. 실험 월드에서 이동과 블록 조작이 발생한다.
+2. 일반 종료는 남은 경험까지 갱신하고 저장한다. 긴급 정지는 새 행동 요청을 중단하고 미저장 구간을 버린다. 이미 전송한 키는 최대 8클라이언트 틱 동안 적용될 수 있다. 게임 일시정지는 Esc로 직접 한다.
+3. 일시정지는 진행 중인 경험을 갱신하고 통신을 닫는다. 월드 시간은 계속 흐르므로 일시정지 중 사망은 집계되지 않을 수 있다. 재개 시 화면을 다시 관측하고 단기 기억을 초기화한다. 관제실 탭만 닫아도 서버는 계속 실행된다.
+4. 서버 시작 시 최신 체크포인트를 선택한다. 실행을 종료한 상태에서 다른 파일을 불러오거나 설정을 변경할 수 있다. 설정은 다음 학습 저장 시 함께 기록된다. 과거 저장본에서 학습하면 새 파일이 생성되며 기본 보관 개수 8개를 초과하면 오래된 파일부터 정리한다.
+5. 비교하려면 같은 스텝 한도로 무작위, 모델 평가, 기억 초기화 평가를 각각 실행한다. 마지막 모드는 매 행동 직전 LSTM 상태를 지운다. 가중치와 RND 통계는 평가 중 바뀌지 않는다. 월드는 계속 진행되므로 이 수치만으로 모델의 우열을 판단할 수 없다.
+
+게임이 종료되거나 메뉴가 열려 행동이 거부되면 관제실에 오류가 표시된다. 게임을 복귀시킨 후 저장된 모델을 선택해 시작한다. 학습 중 play.py를 동시에 실행하지 않는다. 활동 로그는 logs/tensorboard, 평가 기록은 logs/evaluations, 모델은 checkpoints에 보관한다. 로컬 파일은 Git에서 제외한다. TensorBoard는 별도 터미널에서 다음과 같이 실행한다.
+
+```powershell
+.\.venv\Scripts\tensorboard.exe --logdir logs/tensorboard --host 127.0.0.1
+```
 
 ## 실험 월드에서 조작하기
 
@@ -42,7 +65,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 offl
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 build
 ```
 
-진단에서 GPU 역전파 성공, 회귀 검사에서 OK, 빌드에서 BUILD SUCCESSFUL을 확인한다. 결과물은 minecraft-mod/build/libs/genesis-0.2.0.jar다.
+진단에서 GPU 역전파 성공, 회귀 검사에서 OK, 빌드에서 BUILD SUCCESSFUL을 확인한다. 결과물은 minecraft-mod/build/libs/genesis-0.7.0.jar다.
 
 ## 실제 게임 검사
 
@@ -67,6 +90,6 @@ Set-Location .\minecraft_RL
 
 로그 logs/probe.log에서 스텝, tick, health, hunger, dead, position을 확인한다. 월드에서 나와 대기 응답으로 전환되는지 확인한다. 기본 검사는 월드 응답이 한 번도 없으면 실패한다. 종료 시 게임 메뉴에서 정상 종료한다. 로그에는 좌표가 포함되어 Git에서 제외한다.
 
-기본 주소는 127.0.0.1이고 포트는 47321이다. 포트를 바꾸려면 configs/default.json과 게임 JVM의 -Dgenesis.port 값을 일치시킨다. vision과 reward는 후속 단계의 설정 초안이다.
+기본 주소는 127.0.0.1이며 일반 게임은 47321, 실험 월드는 47322, 대시보드는 8765를 사용한다. configs/default.json에서 학습과 보상 설정을 변경한다. 화면 크기는 전송 규격에 맞춰 96×96으로 고정된다.
 
 [요구사항 원문](docs/PROJECT.md) · [구조 및 프로토콜](docs/ARCHITECTURE.md) · [기술 검토](docs/DECISIONS.md) · [계획](docs/ROADMAP.md) · [현재 상태](docs/PROGRESS.md) · [실험 기록](docs/EXPERIMENTS.md)

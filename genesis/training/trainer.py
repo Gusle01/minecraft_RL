@@ -1,0 +1,228 @@
+import io
+import json
+import logging
+import random
+import threading
+import time
+from collections import deque
+from copy import deepcopy
+
+import numpy as np
+from PIL import Image
+import torch
+from torch.utils.tensorboard import SummaryWriter
+
+from genesis.environment.gym_env import SurvivalEnv, LABELS
+from genesis.monitoring.statistics import Tracker, initial
+from . import checkpoint
+from .ppo import Agent
+
+
+def png(rgb, size):
+    stream = io.BytesIO()
+    Image.frombytes("RGB", size, rgb).save(stream, format="PNG", compress_level=1)
+    return stream.getvalue()
+
+
+class Manager:
+    def __init__(self, root, factory=SurvivalEnv):
+        self.root = root
+        self.folder = root / "checkpoints"
+        self.config = json.loads((root / "configs/default.json").read_text(encoding="utf8"))
+        self.factory = factory
+        self.lock = threading.RLock()
+        self.worker = None
+        self.status = "대기"
+        names = checkpoint.catalog(self.folder)
+        self.selected = names[0] if names else ""
+        self.mode = ""
+        self.error = ""
+        self.metrics = {}
+        self.history = deque(maxlen=240)
+        self.frames = {}
+        self.stop = threading.Event()
+        self.pause = threading.Event()
+        self.emergency = threading.Event()
+        self.manual = threading.Event()
+        if self.selected:
+            try:
+                self.command("load", self.selected)
+            except Exception as exc:
+                self.error = f"최신 저장 파일 확인 필요: {exc}"
+
+    def active(self):
+        return self.worker is not None and self.worker.is_alive()
+
+    def view(self):
+        with self.lock:
+            return dict(status=self.status, active=self.active(), mode=self.mode,
+                        error=self.error, metrics=dict(self.metrics), history=list(self.history),
+                        labels=LABELS, selected=self.selected, files=checkpoint.catalog(self.folder),
+                        training=self.config["training"].copy(), saving=self.manual.is_set())
+
+    def command(self, op, name="", settings=None, limit=0):
+        with self.lock:
+            if op in ("pause", "resume", "stop", "emergency", "save"):
+                if not self.active():
+                    raise ValueError("실행 중인 작업이 없습니다")
+                if op == "pause":
+                    self.pause.set()
+                if op == "resume":
+                    self.pause.clear()
+                if op == "save":
+                    if self.mode != "train":
+                        raise ValueError("학습 중에만 저장할 수 있습니다")
+                    self.manual.set()
+                if op in ("stop", "emergency"):
+                    if op == "emergency":
+                        self.emergency.set()
+                    self.stop.set()
+                return
+            if self.active():
+                raise ValueError("현재 작업을 먼저 종료하세요")
+            if op == "load":
+                data = checkpoint.load(self.folder, name)
+                self.selected = checkpoint.catalog(self.folder)[0] if name == "latest" else name
+                self.config = data["config"]
+                self.metrics = {k:v for k,v in data["stats"].items() if k != "lives"}
+                self.history.clear()
+                self.frames.clear()
+                self.mode = ""
+                self.status, self.error = "불러옴", ""
+                return
+            if op == "settings":
+                self.config["training"].update(settings)
+                return
+            if op not in ("train", "evaluate", "random", "amnesia"):
+                raise ValueError("지원하지 않는 명령")
+            for event in (self.stop, self.pause, self.emergency, self.manual):
+                event.clear()
+            self.mode, self.status, self.error = op, "준비 중", ""
+            self.metrics, self.frames = {}, {}
+            self.history.clear()
+            self.worker = threading.Thread(target=self.run, args=(limit,), daemon=True)
+            self.worker.start()
+
+    def run(self, limit):
+        env = writer = None
+        try:
+            cfg = deepcopy(self.config)
+            params = cfg["training"]
+            train = self.mode == "train"
+            seed = params["seed"]
+            torch.set_num_threads(4)
+            random.seed(seed)
+            np.random.seed(seed)
+            torch.manual_seed(seed)
+            agent = Agent(params)
+            stats = initial()
+            source = self.selected if self.mode != "random" else ""
+            if source:
+                payload = checkpoint.load(self.folder, source)
+                if params["memory"] != payload["config"]["training"]["memory"]:
+                    raise ValueError("체크포인트와 기억 설정이 다릅니다")
+                agent.restore(payload["model"])
+                if train:
+                    stats = payload["stats"]
+                    checkpoint.restore_random(payload)
+                del payload
+            agent.policy.train(train)
+            tracker = Tracker(stats)
+            env = self.factory(cfg, self.root)
+            if train:
+                writer = SummaryWriter(str(self.root / "logs/tensorboard" / str(time.time_ns())))
+            obs, _ = env.reset(seed=seed)
+            last_save = stats["steps"]
+            count, elapsed = 0, 0.
+            losses = {}
+            paused = False
+            self.status = "실행 중"
+
+            def store():
+                nonlocal last_save
+                self.selected = checkpoint.save(self.folder, agent, stats, cfg)
+                last_save = stats["steps"]
+                self.manual.clear()
+
+            while not self.stop.is_set() and (not limit or count < limit):
+                if self.pause.is_set():
+                    if not paused:
+                        if train and agent.batch:
+                            losses = agent.update(obs)
+                            stats["updates"] += 1
+                            with self.lock:
+                                self.metrics.update(losses, updates=stats["updates"])
+                        env.close()
+                        agent.hidden = None
+                        paused = True
+                        self.status = "일시정지"
+                    if self.manual.is_set():
+                        store()
+                    self.stop.wait(0.1)
+                    continue
+                if paused:
+                    obs, _ = env.reset()
+                    paused = False
+                    self.status = "실행 중"
+                start = time.perf_counter()
+                before = env.state
+                if self.mode == "amnesia":
+                    agent.hidden = None
+                action, probabilities = agent.act(obs, self.mode)
+                if self.stop.is_set():
+                    break
+                obs, reward, done, _, _ = env.step(action)
+                if self.emergency.is_set():
+                    break
+                bonus = agent.record(obs, reward, done, train)
+                count += 1
+                stats["steps"] += 1
+                info = tracker.observe(before, env.state, tuple(action))
+                inputs = png(obs["rgb"].tobytes(), (96, 96))
+                wide = png(env.wide, (144, 81))
+                if train and (len(agent.batch) >= params["rollout"] or self.manual.is_set()):
+                    losses = agent.update(obs)
+                    stats["updates"] += 1
+                dt = max(1e-6, time.perf_counter() - start)
+                elapsed += dt
+                stats["seconds"] += dt
+                point = dict(step=stats["steps"], survival=reward, curiosity=bonus, total=reward+bonus)
+                with self.lock:
+                    self.frames = {"input": inputs, "game": wide}
+                    self.history.append({**point, "area":info["area"], "life":info["life"],
+                                         "distance":info["distance"], "repeat":info["repeat"]})
+                    self.metrics = dict(**point, **info, **losses, steps=stats["steps"],
+                        seconds=stats["seconds"], updates=stats["updates"], fps=count/elapsed,
+                        action=action.tolist(), probs=probabilities, tick=env.state.tick)
+                if writer:
+                    for key, value in {**point, **losses, **info}.items():
+                        writer.add_scalar(key, value, stats["steps"])
+                    if not agent.batch and (self.manual.is_set() or stats["steps"]-last_save >= params["save_every"]):
+                        store()
+                if done and not self.stop.is_set() and (not limit or count < limit):
+                    obs, _ = env.reset()
+            if not self.emergency.is_set():
+                if train:
+                    if agent.batch:
+                        losses = agent.update(obs)
+                        stats["updates"] += 1
+                        with self.lock:
+                            self.metrics.update(losses, updates=stats["updates"])
+                    if stats["steps"] > last_save or self.manual.is_set():
+                        store()
+                elif count:
+                    report = dict(mode=self.mode, source=source, metrics=self.metrics, lives=stats["lives"])
+                    folder = self.root / "logs/evaluations"
+                    folder.mkdir(exist_ok=True, parents=True)
+                    (folder / f"{time.time_ns()}.json").write_text(json.dumps(report), encoding="utf8")
+            self.status = "긴급 정지" if self.emergency.is_set() else "종료"
+        except Exception as exc:
+            logging.exception("실행 실패")
+            self.status = "오류"
+            self.error = str(exc)
+        finally:
+            if env:
+                env.close()
+            if writer:
+                writer.close()
+            self.manual.clear()

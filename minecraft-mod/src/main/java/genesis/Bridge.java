@@ -12,7 +12,7 @@ public final class Bridge {
     private static final int MAGIC = 0x47454e31;
     private final Supplier<CompletableFuture<Snapshot>> source;
     public record Action(int buttons, int yaw, int pitch, int ticks) {}
-    public record Frame(Snapshot state, byte[] rgb) {}
+    public record Frame(Snapshot state, byte[] rgb, byte[] preview) {}
     public interface Controller {
         CompletableFuture<Frame> submit(Action action);
         void release();
@@ -46,9 +46,10 @@ public final class Bridge {
                     previous = step;
                     Snapshot state;
                     byte[] rgb = null;
+                    byte[] preview = null;
                     if (kind == 1 && size == 0) {
                         state = source.get().get(2, TimeUnit.SECONDS);
-                    } else if (kind == 4 && size == 36 && controller != null) {
+                    } else if ((kind == 4 || kind == 6) && size == 36 && controller != null) {
                         if (!MessageDigest.isEqual(token, in.readNBytes(32))) break;
                         var action = new Action(in.readUnsignedByte(), in.readByte(),
                                 in.readByte(), in.readUnsignedByte());
@@ -58,11 +59,13 @@ public final class Bridge {
                         Frame frame = controller.submit(action).get(3, TimeUnit.SECONDS);
                         state = frame == null ? null : frame.state();
                         if (frame != null) rgb = frame.rgb();
+                        if (frame != null && kind == 6) preview = frame.preview();
                     } else break;
                     out.writeInt(MAGIC);
                     out.writeByte(1);
-                    out.writeByte(state == null ? 3 : rgb == null ? 2 : 5);
-                    out.writeShort(state == null ? 0 : 41 + (rgb == null ? 0 : rgb.length));
+                    out.writeByte(state == null ? 3 : rgb == null ? 2 : preview == null ? 5 : 7);
+                    out.writeShort(state == null ? 0 : 41 + (rgb == null ? 0 : rgb.length)
+                            + (preview == null ? 0 : preview.length));
                     out.writeLong(step);
                     if (state != null) {
                         out.writeLong(state.tick());
@@ -73,6 +76,7 @@ public final class Bridge {
                         out.writeDouble(state.y());
                         out.writeDouble(state.z());
                         if (rgb != null) out.write(rgb);
+                        if (preview != null) out.write(preview);
                     }
                     out.flush();
                 }

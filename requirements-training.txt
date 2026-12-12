@@ -1,0 +1,9 @@
+numpy==1.26.4
+gymnasium==1.1.1
+fastapi==0.115.12
+uvicorn==0.34.2
+psutil==7.0.0
+nvidia-ml-py==12.575.51
+tensorboard==2.19.0
+pillow==11.2.1
+httpx==0.28.1

@@ -1,0 +1,5 @@
+{
+ "private": true,
+ "scripts": {"build":"esbuild src/app.jsx --bundle --minify --outfile=dist/app.js"},
+ "dependencies":{"react":"19.1.2","react-dom":"19.1.2","esbuild":"0.25.12"}
+}
